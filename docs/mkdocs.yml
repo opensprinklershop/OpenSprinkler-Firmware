@@ -13,6 +13,7 @@ nav:
     - 'Overview': 'opensprinklerpro.md'
     - 'Zigbee Configuration': 'zigbee.md'
     - 'Analog Sensor Config': 'analog-sensor-config.md'
+    - 'RS485 Sensor Kit (Assembly)': 'rs485-pro-kit.md'
     - 'API and platform addendum': 'pro-api-endpoints.md'
   - 'MCP and AI':
     - 'MCP Server': 'mcp-server.md'
