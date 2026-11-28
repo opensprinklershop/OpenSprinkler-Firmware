@@ -157,6 +157,16 @@ open/exists/read, root directory size, `usedBytes()`); it blocks the loop for 1-
 | 56 | `fc` | `server_fyta_get_credentials` | `ESP8266 \|\| ESP32 \|\| OSPI` | Get / set FYTA API credentials |
 | 57 | `ul` | `server_ui_local` | `ESP32 \|\| OSPI` | On-device web UI (ui_local.cpp): status, `install=1[&url=]`, `remove=1[&ver=]`, `check=1` |
 
+### Access-key endpoints (ESP32 family, `OS_ACCESS_KEYS`)
+
+Owner only (device password). Details: `access_keys.md`.
+
+| # | URL key | Handler function | Platform guard | Description |
+|---|---------|-----------------|----------------|-------------|
+| 58 | `ka` | `server_access_keys_list` | `OS_ACCESS_KEYS` (ESP32) | List access keys: `id`, `label`, `role`, `created`, `used`, `max` |
+| 59 | `kc` | `server_access_keys_create` | `OS_ACCESS_KEYS` (ESP32) | Create a key: `label`, `role=1\|2\|3`; returns the key once |
+| 60 | `kd` | `server_access_keys_delete` | `OS_ACCESS_KEYS` (ESP32) | Delete a key: `id` |
+
 ---
 
 ## Non-URL-key routes (registered separately, not in `_url_keys[]`)

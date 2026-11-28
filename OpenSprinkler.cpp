@@ -22,6 +22,7 @@
  */
 
 #include "OpenSprinkler.h"
+#include "access_keys.h"
 #include "opensprinkler_server.h"
 #include <time.h>
 #include "gpio.h"
@@ -3800,6 +3801,9 @@ void OpenSprinkler::factory_reset() {
 	DEBUG_PRINTF("[CFG] factory_reset wrote password slot default='%.*s'\n", 16, sopts[SOPT_PASSWORD]);
 #if EN18031_COMPLIANCE
 	genpw_clear(); // a new password is generated when AP (setup) mode starts
+#endif
+#if defined(OS_ACCESS_KEYS)
+	ak_clear_all(); // keys of the previous owner must not survive a reset to the default password
 #endif
 
 	zigbee_logical_clear_all();

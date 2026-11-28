@@ -31,6 +31,35 @@ Measures required by RED 2014/53/EU Art. 3.3 d (EN 18031-1). Disable with `-D EN
 | Login rate limit | ESP32 | 5 failed password checks within 5 minutes lock the API and `/update` for 30 seconds (result 2, unauthorized). |
 | Setup AP band | ESP32-C5 | The setup AP is always 2.4 GHz (channel 1); station mode may use 2.4 GHz and 5 GHz. WiFi country code `DE`. |
 
+## Access keys (ESP32, build option `OS_ACCESS_KEYS`)
+
+Per-person keys in addition to the device password, e.g. for a dealer, a
+gardener or a family member. Each key has a label and a role and can be
+deleted on its own; the device password always stays valid and is the owner's
+master key. Up to 8 keys. Not available on the ESP8266 or OSPi yet.
+
+A key looks like `osk-abcd-efgh-ijkl-mnop-qrst-uvwx` and is used exactly like a
+password: clients send `pw=md5hex(key)`, so any app version can log in with a
+key typed into the password field. The device stores only a salted hash; the
+key is shown once when it is created.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /ka?pw=...` | List keys: `{"keys":[{"id":1,"label":"Dealer","role":2,"created":1764300000,"used":0}],"max":8}` (`created`/`used` are Unix time UTC, 0 = unknown/never). |
+| `GET /kc?pw=...&label=<urlenc>&role=1\|2\|3` | Create a key. Reply `{"result":1,"id":3,"key":"osk-..."}`. Result 17 (out of bound) when 8 keys exist or the role is invalid, 16 when `role` is missing. |
+| `GET /kd?pw=...&id=3` | Delete a key. Result 1, or 17 for an unknown id. |
+
+Only the device password may call `/ka`, `/kc`, `/kd`. Roles: `1` read, `2`
+control (run/stop stations and programs, edit programs and stations, rain delay,
+pause, sensors and monitors, reboot), `3` control + firmware/UI update (`/uu`,
+`/cv?update=1`, `/ul?install`, `:8080/update`, `:8080/uf`). Owner only: `/sp`,
+`/co`, `/cu`, `/cv?ap=1`, `/ka`, `/kc`, `/kd`, backup `/ub`, certificates,
+Matter/RainMaker pairing, InfluxDB/FYTA/Gardena credentials, MQTT commands and
+the on-device `/mcp`. A key used on an endpoint above its role gets result 48
+(not permitted). `/jo` reports the role of the current login as `akr`
+(0 = device password). For key logins `/jc` masks the OTC token. A factory reset
+deletes all keys; changing the device password with `/sp` does not.
+
 ## Online update and backup
 
 | Endpoint | Purpose |

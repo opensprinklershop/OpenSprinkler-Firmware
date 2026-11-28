@@ -153,6 +153,13 @@ typedef unsigned long ulong;
 	#endif
 	#define GENPW_LENGTH                 12
 #endif
+/** Per-person access keys (access_keys.h, docs/as_api_docs/access_keys.md):
+ *  up to 8 device-generated keys with label and role (read / control /
+ *  control+firmware), accepted in addition to the device password, which always
+ *  stays valid. ESP32 only for now; build with -D OS_ACCESS_KEYS_DISABLE to drop it. */
+#if defined(ESP32) && !defined(OS_ACCESS_KEYS_DISABLE) && !defined(OS_ACCESS_KEYS)
+	#define OS_ACCESS_KEYS
+#endif
 /** Login brute-force lockout (all platforms, independent of EN18031_COMPLIANCE):
  *  EN18031_LOGIN_MAX_FAILS failed password checks within EN18031_LOGIN_FAIL_WINDOW_MS
  *  reject every authenticated request for EN18031_LOGIN_LOCK_MS. Covers the HTTP API,
