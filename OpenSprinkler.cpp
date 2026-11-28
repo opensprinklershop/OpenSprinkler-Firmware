@@ -3882,13 +3882,17 @@ void OpenSprinkler::parse_otc_config() {
 				en = doc["en"];
 				token = doc["token"];
 				server = doc["server"];
-				port = doc["port"];
+				port = doc["port"] | DEFAULT_OTC_PORT_DEV;
 		}
 	}
+	// A config without "port"/"server" (e.g. only {"en":1,"token":"..."}) used to yield
+	// port 0 and an empty server, so the device never reached the OTC relay.
+	if (port <= 0 || port > 65535) port = DEFAULT_OTC_PORT_DEV;
+	if (!server || !server[0]) server = DEFAULT_OTC_SERVER_DEV;
 
 	otc.en = en;
 	otc.token = token ? String(token) : "";
-	otc.server = server ? String(server) : "";
+	otc.server = String(server);
 	otc.port = port;
 }
 #endif
