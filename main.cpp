@@ -252,6 +252,7 @@ static uint8_t station_log_written_on_handoff[MAX_NUM_STATIONS] = {0};
 uint32_t reboot_timer = 0;
 unsigned char curr_alert_sid = 0;
 uint32_t ping_ok = 0;
+static ulong last_netcheck_ms = 0;  // millis() of the last scheduled network check
 
 // Keep the first seconds after boot free of the TLS-heavy email/push sends. On
 // the RAM-constrained ESP32-C5 zigbee build those sends spike internal heap to
@@ -2170,7 +2171,14 @@ void do_loop()
                 LOOP_PROF_MARK(LPS_HTTP);
 
                 // check network connection
-                if (curr_time && (curr_time % CHECK_NETWORK_INTERVAL==0))  os.status.req_network = 1;
+                // Elapsed-time schedule instead of curr_time % interval: a loop pass that
+                // stalls across the matching second (slow HTTP, blocked SPI) skipped the
+                // check entirely, so a dead Ethernet link could go unnoticed for hours.
+                // millis() also ignores NTP jumps of curr_time.
+                if (curr_time && (ulong)(millis() - last_netcheck_ms) >= (ulong)CHECK_NETWORK_INTERVAL*1000UL) {
+                        last_netcheck_ms = millis();
+                        os.status.req_network = 1;
+                }
                 check_network();
                 LOOP_PROF_MARK(LPS_NETCHK);
 

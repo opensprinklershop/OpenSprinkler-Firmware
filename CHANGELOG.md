@@ -16,6 +16,9 @@ Versions: `<FW_VERSION>.<FW_MINOR>` — e.g. `2.4.0 (187)` means `OS_FW_VERSION=
 ### Changed
 - **Platz-Reserve für die Sensorlogs**: Auf großen Dateisystemen (externer Flash ≥ 8 MB, OSPi) lassen die Log-Ringe jetzt 6 MB frei (`ensureLogSpace()`, `LOG_SPACE_FLOOR_LARGE`); unterhalb werden erst die inaktiven Halbringe (Monat, Woche, Standard), dann der aktive Ring des betroffenen Logs verworfen. Bisher wuchsen die Logs ohne Untergrenze bis der Flash voll war (Bench-Gerät: 13,9 von 16 MB).
 
+### Fixed
+- **Netzwerkprüfung konnte ausfallen**: Die Prüfung alle 601 s wurde über `curr_time % 601 == 0` ausgelöst und fiel aus, wenn ein Schleifendurchlauf genau diese Sekunde übersprang (langsame HTTP-Anfragen, blockiertes SPI). Ein toter Ethernet-Link (IP 0.0.0.0) blieb dann unbemerkt, Treiber-Neustart und Netzwerk-Reboot griffen erst spät oder nie. Jetzt zeitbasiert über `millis()` (`last_netcheck_ms`), unabhängig von NTP-Sprüngen.
+
 ## [2.4.0(230)] — veröffentlicht 2026-11-01
 
 ### Added
