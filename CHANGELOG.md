@@ -18,6 +18,7 @@ Versions: `<FW_VERSION>.<FW_MINOR>` — e.g. `2.4.0 (187)` means `OS_FW_VERSION=
 
 ### Fixed
 - **Netzwerkprüfung konnte ausfallen**: Die Prüfung alle 601 s wurde über `curr_time % 601 == 0` ausgelöst und fiel aus, wenn ein Schleifendurchlauf genau diese Sekunde übersprang (langsame HTTP-Anfragen, blockiertes SPI). Ein toter Ethernet-Link (IP 0.0.0.0) blieb dann unbemerkt, Treiber-Neustart und Netzwerk-Reboot griffen erst spät oder nie. Jetzt zeitbasiert über `millis()` (`last_netcheck_ms`), unabhängig von NTP-Sprüngen.
+- **Kein Netzwerk-Reboot bei Ethernet ohne Adresse (0.0.0.0)**: Nach verlorenem DHCP-Lease konnte das Gateway noch gesetzt sein, während die Schnittstelle 0.0.0.0 hatte. Die Prüfung lief dann in den Ping-Pfad, der Ping ließ sich nicht starten, und dieser Pfad zählte nur hoch, ohne je `safe_reboot` zu setzen (Gerät blieb im Feldtest über 60 min offline). Jetzt gilt eine fehlende eigene Adresse auf Ethernet als Verbindungsverlust (W5500-Recovery, Reboot nach 3 Prüfungen), und auf Ethernet führen auch 3 nicht startbare Pings zum Reboot. `network_fails` (3-Bit-Feld) läuft nicht mehr über.
 
 ## [2.4.0(230)] — veröffentlicht 2026-11-01
 

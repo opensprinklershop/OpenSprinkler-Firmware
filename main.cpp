@@ -3795,8 +3795,11 @@ static void check_network() {
 		
 #if defined(ARDUINO)
 		// ESP8266 / ESP32: Check WiFi or Ethernet connectivity		
-		if (useEth && (!eth.connected() || !eth.gatewayIP() || !(bool)eth.gatewayIP())) {
-			os.status.network_fails++;
+		// Also treat a missing own address as lost: after a failed DHCP renewal the
+		// gateway can still be set while the interface has 0.0.0.0, and the ping
+		// below then fails to start instead of failing, which never led to a reboot.
+		if (useEth && (!eth.connected() || !eth.gatewayIP() || !(bool)eth.gatewayIP() || !(uint32_t)eth.localIP())) {
+			if (os.status.network_fails < 7) os.status.network_fails++;
 			DEBUG_PRINTLN(F("[NET_CHECK] Ethernet connectivity lost"));
 			// No address although the W5500 still reports link-up: reset the chip
 			// before the reboot fallback (ESP8266: PHY/MAC over SPI, the module
@@ -3846,8 +3849,17 @@ static void check_network() {
 				break;
 		}
 		if(!ping_ok) {
-			os.status.network_fails++;
+			if (os.status.network_fails < 7) os.status.network_fails++;
 			DEBUG_PRINTF("[NET_CHECK] Ping failed to start (fails=%d), recreating pinger\n", os.status.network_fails);
+#if defined(ESP8266) || defined(ESP32)
+			// On wired Ethernet a ping that cannot even be sent three checks in a row
+			// means the interface is unusable: same safe reboot as the paths above.
+			// (Not on WiFi: hostname pings also fail to start on a broken DNS.)
+			if (useEth && os.status.network_fails >= 3) {
+				os.nvdata.reboot_cause = REBOOT_CAUSE_NETWORK_FAIL;
+				os.status.safe_reboot = 1;
+			}
+#endif
 			// Pinger may be stuck (e.g. pbuf_alloc failure left m_requestsToSend>0).
 			// Destroy and recreate on next check to clear internal state.
 			delete pinger;
