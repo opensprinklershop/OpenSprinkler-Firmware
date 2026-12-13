@@ -577,6 +577,7 @@ int sensor_define_userdef(uint nr, int16_t factor, int16_t divider,
                           int16_t offset2, int16_t sensor_define_userdef);
 void sensor_load();
 void sensor_save();
+void sensor_save_routine();  // unattended save: never drops the current log rings
 void sensor_request_save();
 uint sensor_count();
 boolean sensor_isgroup(const SensorBase *sensor);
@@ -700,7 +701,7 @@ boolean send_rs485_command(uint32_t ip, uint16_t port, uint8_t address, uint16_t
 #if defined(ESP8266) || defined(ESP32) || defined(OSPI)
 ulong diskFree(ulong exact_below = 0);  // ESP32: cached, exact near exact_below (utils.h fs_free_bytes)
 bool checkDiskFree();  // true: disk space Ok, false: Out of disk space
-void ensureConfigSpace();  // free space for a config save by trimming old logs
+void ensureConfigSpace(bool drop_current = true);  // free space for a config save by trimming old logs
 ulong logSpaceFloor();      // free space the sensor logs must leave (ui_local, config)
 void ensureLogSpace(uint8_t log);  // trim log rings until logSpaceFloor() is free again
 #endif

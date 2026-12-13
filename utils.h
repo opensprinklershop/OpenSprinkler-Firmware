@@ -78,8 +78,8 @@ ulong file_read_block (const char *fname, void *dst, ulong pos, ulong len);
 void file_write_block(const char *fname, const void *src, ulong pos, ulong len);
 void file_append_block(const char *fname, const void *src, ulong len);
 
-#if defined(ESP32)
-/* LittleFS size queries. LittleFS.totalBytes() and usedBytes() both run
+#if defined(ESP32) || defined(ESP8266)
+/* LittleFS size queries (ESP8266: LittleFS.info(), ~150 ms on the 2 MB partition). LittleFS.totalBytes() and usedBytes() both run
  * lfs_fs_size(), a walk over the whole filesystem: ~0.4 s each on the 16 MB
  * external flash, in the main loop. These keep the numbers in RAM: total once,
  * used is tracked by the file helpers above and re-measured every 15 min, and

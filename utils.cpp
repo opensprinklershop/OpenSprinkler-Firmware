@@ -366,14 +366,34 @@ BoardType get_board_type() {
 #endif
 
 
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
+#if defined(ESP8266)
+#define FS_BLOCK_SIZE     8192UL  // eagle.flash.4m2m: LittleFS block = 8 KB
+#else
 #define FS_BLOCK_SIZE     4096UL
+#endif
 #define FS_USED_RESYNC_MS (15UL * 60UL * 1000UL)
 static size_t   s_fs_total = 0;
 static size_t   s_fs_used = 0;
 static uint32_t s_fs_used_ms = 0;
 static bool     s_fs_used_ok = false;
 
+#if defined(ESP8266)
+// ESP8266: no totalBytes()/usedBytes(); one info() walk delivers both.
+static void fs_used_measure() {
+	FSInfo info;
+	LittleFS.info(info);
+	s_fs_total = info.totalBytes;
+	s_fs_used = info.usedBytes;
+	s_fs_used_ms = millis();
+	s_fs_used_ok = true;
+}
+
+size_t fs_total_bytes() {
+	if (!s_fs_total) fs_used_measure();  // constant while mounted
+	return s_fs_total;
+}
+#else
 size_t fs_total_bytes() {
 	if (!s_fs_total) s_fs_total = LittleFS.totalBytes();  // constant while mounted
 	return s_fs_total;
@@ -384,6 +404,7 @@ static void fs_used_measure() {
 	s_fs_used_ms = millis();
 	s_fs_used_ok = true;
 }
+#endif
 
 /** Re-measures when the cache is empty or stale. Returns true if it measured. */
 static bool fs_used_refresh() {
@@ -421,7 +442,7 @@ void fs_used_invalidate() { s_fs_used_ok = false; }
 void remove_file(const char *fn) {
 #if defined(ESP8266) || defined(ESP32)
 	if(!LittleFS.exists(fn)) return;
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
 	if (s_fs_used_ok) {
 		File f = LittleFS.open(fn, "r");
 		ulong sz = f ? (ulong)f.size() : 0;
@@ -562,7 +583,7 @@ void file_write_block(const char *fn, const void *src, ulong pos, ulong len) {
 	File f = LittleFS.open(fn, "r+");
 	if(!f) f = LittleFS.open(fn, "w");
 	if(f) {
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
 		ulong old_size = (ulong)f.size();
 #endif
 		if (strcmp(fn, SOPTS_FILENAME) == 0) {
@@ -584,7 +605,7 @@ void file_write_block(const char *fn, const void *src, ulong pos, ulong len) {
 			DEBUG_PRINTF("[FILE] seek failed %s pos=%lu len=%lu\n", fn, (unsigned long)pos, (unsigned long)len);
 		}
 		f.write((unsigned char*)src, len);
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
 		if ((ulong)f.size() > old_size) fs_used_adjust((long)((ulong)f.size() - old_size));
 #endif
 		f.close();
@@ -623,7 +644,7 @@ void file_append_block(const char *fn, const void *src, ulong len) {
 	if(f) {
 		f.seek(0, SeekEnd);
 		size_t w = f.write((byte*)src, len);
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
 		fs_used_adjust((long)w);
 #else
 		(void)w;
