@@ -224,11 +224,17 @@ struct WbStateRec {
 	uint8_t reserved[3];
 	float depletion;
 };
+// Collection of the running day, stored behind the zone records when
+// WbStateHeader.reserved == 1 (files written before that have no trailer).
+struct WbStateDay {
+	float et0_sensor, rain_sensor, tmin, tmax, et0_manual, rain_manual;
+	uint8_t has_et0, has_rain, has_temp, reserved;
+};
 
 static void wb_state_save() {
 	irr.wb_dirty = 0;
 	if (!irr.n_wb) return;
-	size_t len = sizeof(WbStateHeader) + irr.n_wb * sizeof(WbStateRec);
+	size_t len = sizeof(WbStateHeader) + irr.n_wb * sizeof(WbStateRec) + sizeof(WbStateDay);
 	uint8_t *buf = (uint8_t*)malloc(len);
 	if (!buf) return;
 	memset(buf, 0, len);
@@ -236,11 +242,17 @@ static void wb_state_save() {
 	h->magic = IRRIG_STATE_MAGIC;
 	h->day = irr.wb_day;
 	h->n = irr.n_wb;
+	h->reserved = 1; // day trailer present
 	WbStateRec *r = (WbStateRec*)(buf + sizeof(WbStateHeader));
 	for (uint16_t i = 0; i < irr.n_wb; i++) {
 		r[i].sid = irr.wb[i].sid;
 		r[i].depletion = irr.wb[i].depletion;
 	}
+	WbStateDay *d = (WbStateDay*)(buf + sizeof(WbStateHeader) + irr.n_wb * sizeof(WbStateRec));
+	d->et0_sensor = irr.et0_sensor; d->rain_sensor = irr.rain_sensor;
+	d->tmin = irr.tmin; d->tmax = irr.tmax;
+	d->et0_manual = irr.et0_manual; d->rain_manual = irr.rain_manual;
+	d->has_et0 = irr.has_et0; d->has_rain = irr.has_rain; d->has_temp = irr.has_temp;
 	// the file never shrinks below what is read back: n in the header bounds the read
 	file_write_block(IRRIG_STATE_FILENAME, buf, 0, len);
 	free(buf);
@@ -258,6 +270,17 @@ static void wb_state_load() {
 		file_read_block(IRRIG_STATE_FILENAME, &r, sizeof(h) + i * sizeof(r), sizeof(r));
 		WbZone *z = wb_find(r.sid);
 		if (z && r.depletion >= 0 && r.depletion < 10000.0f) z->depletion = r.depletion;
+	}
+	if (h.reserved == 1) {
+		// values collected or fed today survive a restart
+		WbStateDay d;
+		memset(&d, 0, sizeof(d));
+		file_read_block(IRRIG_STATE_FILENAME, &d, sizeof(h) + h.n * sizeof(WbStateRec), sizeof(d));
+		if (d.has_et0 && d.et0_sensor >= 0 && d.et0_sensor < 30) { irr.et0_sensor = d.et0_sensor; irr.has_et0 = 1; }
+		if (d.has_rain && d.rain_sensor >= 0 && d.rain_sensor < 1000) { irr.rain_sensor = d.rain_sensor; irr.has_rain = 1; }
+		if (d.has_temp && d.tmin > -80 && d.tmax < 80 && d.tmin <= d.tmax) { irr.tmin = d.tmin; irr.tmax = d.tmax; irr.has_temp = 1; }
+		if (d.et0_manual >= 0 && d.et0_manual <= 30) irr.et0_manual = d.et0_manual;
+		if (d.rain_manual >= 0 && d.rain_manual <= 1000) irr.rain_manual = d.rain_manual;
 	}
 }
 
@@ -538,6 +561,8 @@ static void wb_second(time_os_t curr_time) {
 	}
 	if ((curr_time % 60) == 7) wb_collect(curr_time);
 	// write the state while nothing is running, at most once a minute
+	// keep the day's collection (rain maximum, temperature range) across a restart
+	if ((curr_time % 3600) == 22 && (irr.has_et0 || irr.has_rain || irr.has_temp)) irr.wb_dirty = 1;
 	if (irr.wb_dirty && (curr_time % 60) == 23 && !os.status.program_busy) wb_state_save();
 }
 
@@ -565,6 +590,7 @@ long irrig_wb_program_runtime(unsigned char sid, uint32_t programmed_s) {
 void irrig_wb_feed(float et0_mm, float rain_mm) {
 	if (et0_mm >= 0) irr.et0_manual = clampf(et0_mm, 0, 30);
 	if (rain_mm >= 0) irr.rain_manual = clampf(rain_mm, 0, 1000);
+	wb_state_save();
 }
 
 bool irrig_wb_set_depletion(unsigned char sid, float depletion_mm) {
