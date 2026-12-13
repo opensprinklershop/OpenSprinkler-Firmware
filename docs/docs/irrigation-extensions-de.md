@@ -4,7 +4,27 @@ Ab Firmware 2.4.0(231), **ESP32 (OpenSprinkler Pro) und OSPi/Linux**. Auf dem ES
 
 Alle Funktionen sind **aus, bis sie eingerichtet werden**. Ein Update behält Programme, Optionen und Logs; ohne Konfiguration verhält sich der Controller wie bisher. Die Konfiguration liegt in `irrig.json`, der Stand der Wasserbilanz in `irrigst.dat`.
 
-Die App hat für diese Funktionen noch keine Seiten. Bis dahin erfolgt die Einrichtung über die folgenden API-Aufrufe (`pw` = MD5-Hash des Gerätepassworts, `json` = URL-kodiertes JSON-Objekt). Jeder Aufruf antwortet mit Konfiguration und aktuellem Stand seines Bereichs.
+!!! note "Versionen"
+    **Firmware:** ab 2.4.0(231). Diese Version ist noch nicht veröffentlicht (Stand Dezember 2026); veröffentlicht ist 2.4.0(230). **App:** Die unten gezeigten Seiten kommen mit der App-Version, die auf 2.4.236 folgt. Die Menüeinträge erscheinen nur, wenn der Controller die Funktionen unterstützt. Auf einem ESP32-C5 (OpenSprinkler Pro) getestet; OSPi wurde nur übersetzt.
+
+## Bedienung in der App
+
+Seitenmenü → **Erweitert**: *Wasserbilanz*, *Leckage-Erkennung*, *Crop Steering* und *Wasserverbrauch je Kreis*.
+
+| Seite | Ansicht |
+|---|---|
+| Seitenmenü mit den neuen Einträgen | ![Seitenmenü](assets/screenshots/pro/de/irrigation-menu.png){ .mobile-screenshot } |
+| **Wasserbilanz**: Wetterdaten des Tages, je Zone Defizit mit Schwelle und TAW, Laufzeit zum Auffüllen, Einstellungen | ![Wasserbilanz](assets/screenshots/pro/de/irrigation-water-balance.png){ .mobile-screenshot } |
+| Zone der Wasserbilanz bearbeiten | ![Zone bearbeiten](assets/screenshots/pro/de/irrigation-water-balance-zone.png){ .mobile-screenshot } |
+| **Leckage-Erkennung**: aktueller Zustand, Schwellen, Verzögerungen, Aktionen | ![Leckage-Erkennung](assets/screenshots/pro/de/irrigation-leak.png){ .mobile-screenshot } |
+| Alarm mit **Quittieren** (Beispielanzeige) | ![Leckalarm](assets/screenshots/pro/de/irrigation-leak-alarm.png){ .mobile-screenshot } |
+| **Crop Steering**: Zonen mit Zeitfenster P1/P2/Ende, Phase und Gaben des Tages | ![Crop Steering](assets/screenshots/pro/de/irrigation-crop-steering.png){ .mobile-screenshot } |
+| Crop-Steering-Zone bearbeiten | ![Crop-Steering-Zone](assets/screenshots/pro/de/irrigation-crop-steering-zone.png){ .mobile-screenshot } |
+| **Wasserverbrauch je Kreis**: Läufe, Laufzeit, Menge und mittlerer Durchfluss (Beispielwerte) | ![Wasserverbrauch](assets/screenshots/pro/de/irrigation-water-use.png){ .mobile-screenshot } |
+| Protokoll: Spalte *Wassermenge* mit der gemessenen Menge je Lauf | ![Protokoll](assets/screenshots/pro/de/irrigation-log-volume.png){ .mobile-screenshot } |
+| Matter-Variante: Gerätetypen im Matter-Dialog (Beispielanzeige) | ![Matter-Optionen](assets/screenshots/pro/de/irrigation-matter-options.png){ .mobile-screenshot } |
+
+Alles lässt sich auch ohne App über die folgenden API-Aufrufe einrichten (`pw` = MD5-Hash des Gerätepassworts, `json` = URL-kodiertes JSON-Objekt). Jeder Aufruf antwortet mit Konfiguration und aktuellem Stand seines Bereichs.
 
 ## 1. Wassermenge und Durchfluss je Station (`/jl`, `/fs`)
 
@@ -106,7 +126,7 @@ Beispiel (Rasen, SMT100 als Sensor 3, ET0 von Sensor 10, Regen von Sensor 11):
 GET /wb?pw=...&json={"en":1,"et0":10,"rain":11,"zones":[{"sid":0,"kc":0.8,"pr":15,"fc":30,"wp":12,"root":150,"sn":3}]}
 ```
 
-Der Tag wird um Mitternacht Ortszeit abgeschlossen. Stand je Zone: `d` Defizit jetzt, `dm` Defizit laut Modell, `taw`, `raw` (Schwelle), `sok` (Sensor verwendet), `rt` (Laufzeit in Sekunden, die jetzt auffüllen würde), `lmm`/`lt` (letzte Beregnung). Globaler Stand `st`: `et0`, `rain`, `src` des letzten Tagesschritts (0 keine, 1 Sensor, 2 Hargreaves, 3 manuell, 4 Standardwert), `cet0`/`crain` heute gesammelt.
+Der Tag wird um Mitternacht Ortszeit abgeschlossen. Stand je Zone: `d` Defizit jetzt, `dm` Defizit laut Modell, `taw`, `raw` (Schwelle), `sok` (Sensor verwendet), `rt` (Laufzeit in Sekunden, die jetzt auffüllen würde), `lmm`/`lt` (letzte Beregnung). Globaler Stand `st`: `et0`, `rain`, `src` des letzten Tagesschritts (0 keine, 1 Sensor, 2 Hargreaves, 3 manuell, 4 Standardwert), `cet0`/`crain` heute gesammelt. Der Wert -1 heißt: heute noch nichts erfasst. Direkt nach einem Neustart ist `sok` 0, bis der Bodenfeuchtesensor wieder gelesen wurde; so lange gilt das Defizit laut Modell.
 
 Weitere Parameter: `&et0=4.2&rain=0` gibt die Tageswerte von Hand vor (für einen Tag, hat Vorrang vor den Sensoren), `&sid=0&d=12.5` setzt das Defizit einer Zone, `&step=1` schließt den Tag sofort ab (Test).
 

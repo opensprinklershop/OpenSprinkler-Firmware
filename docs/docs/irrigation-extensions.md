@@ -4,7 +4,27 @@ Firmware 2.4.0(231) and later, **ESP32 (OpenSprinkler Pro) and OSPi/Linux**. Not
 
 All functions are **off until they are configured**. An update keeps programs, options and logs; without configuration the controller behaves exactly as before. The configuration is stored in `irrig.json`, the water balance state in `irrigst.dat`.
 
-The app has no pages for these functions yet. Until then they are set up with the API calls below (`pw` = MD5 hash of the device password, `json` = URL-encoded JSON object). Every call answers with the configuration and the current state of its section.
+!!! note "Versions"
+    **Firmware:** 2.4.0(231) and later. This version is not released yet (as of December 2026); the released version is 2.4.0(230). **App:** the pages shown below come with the app version following 2.4.236. The menu entries only appear when the controller supports the functions. Tested on an ESP32-C5 (OpenSprinkler Pro); OSPi was only compiled.
+
+## Using the app
+
+Side menu → **Advanced**: *Water balance*, *Leak detection*, *Crop steering* and *Water use per station*. The screenshots show the German user interface.
+
+| Page | View |
+|---|---|
+| Side menu with the new entries | ![Side menu](assets/screenshots/pro/de/irrigation-menu.png){ .mobile-screenshot } |
+| **Water balance**: weather data of the day, depletion per zone with threshold and TAW, run time to refill, settings | ![Water balance](assets/screenshots/pro/de/irrigation-water-balance.png){ .mobile-screenshot } |
+| Editing a water balance zone | ![Zone editor](assets/screenshots/pro/de/irrigation-water-balance-zone.png){ .mobile-screenshot } |
+| **Leak detection**: current state, thresholds, delays, actions | ![Leak detection](assets/screenshots/pro/de/irrigation-leak.png){ .mobile-screenshot } |
+| Alarm with **acknowledge** (example view) | ![Leak alarm](assets/screenshots/pro/de/irrigation-leak-alarm.png){ .mobile-screenshot } |
+| **Crop steering**: zones with the window P1/P2/end, phase and shots of the day | ![Crop steering](assets/screenshots/pro/de/irrigation-crop-steering.png){ .mobile-screenshot } |
+| Editing a crop steering zone | ![Crop steering zone](assets/screenshots/pro/de/irrigation-crop-steering-zone.png){ .mobile-screenshot } |
+| **Water use per station**: runs, run time, volume and mean flow (example values) | ![Water use](assets/screenshots/pro/de/irrigation-water-use.png){ .mobile-screenshot } |
+| Log: column *water volume* with the metered volume per run | ![Log](assets/screenshots/pro/de/irrigation-log-volume.png){ .mobile-screenshot } |
+| Matter variant: device types in the Matter dialog (example view) | ![Matter options](assets/screenshots/pro/de/irrigation-matter-options.png){ .mobile-screenshot } |
+
+Everything can also be set up without the app with the API calls below (`pw` = MD5 hash of the device password, `json` = URL-encoded JSON object). Every call answers with the configuration and the current state of its section.
 
 ## 1. Water volume and flow per station (`/jl`, `/fs`)
 
@@ -106,7 +126,7 @@ Example (lawn, SMT100 as sensor 3, ET0 from sensor 10, rain from sensor 11):
 GET /wb?pw=...&json={"en":1,"et0":10,"rain":11,"zones":[{"sid":0,"kc":0.8,"pr":15,"fc":30,"wp":12,"root":150,"sn":3}]}
 ```
 
-The day is closed at local midnight. State per zone: `d` depletion now, `dm` modelled depletion, `taw`, `raw` (threshold), `sok` (sensor used), `rt` (run time in seconds that would refill now), `lmm`/`lt` (last irrigation). Global state `st`: `et0`, `rain`, `src` of the last step (0 none, 1 sensor, 2 Hargreaves, 3 manual, 4 default), `cet0`/`crain` collected today.
+The day is closed at local midnight. State per zone: `d` depletion now, `dm` modelled depletion, `taw`, `raw` (threshold), `sok` (sensor used), `rt` (run time in seconds that would refill now), `lmm`/`lt` (last irrigation). Global state `st`: `et0`, `rain`, `src` of the last step (0 none, 1 sensor, 2 Hargreaves, 3 manual, 4 default), `cet0`/`crain` collected today (-1 = nothing yet). Right after a restart `sok` is 0 until the soil sensor has been read again; until then the modelled depletion is used.
 
 Other parameters: `&et0=4.2&rain=0` feeds today's values by hand (for one day, overrides the sensors), `&sid=0&d=12.5` sets the depletion of a zone, `&step=1` closes the day immediately (test).
 

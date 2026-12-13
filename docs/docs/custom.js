@@ -114,6 +114,10 @@ function initLanguageSelector() {
       it: "troubleshooting-it",
       pt: "troubleshooting-pt"
     },
+    "irrigation-extensions": {
+      en: "irrigation-extensions",
+      de: "irrigation-extensions-de"
+    },
     archive: {
       en: "archive",
       de: "archive-de",
@@ -133,6 +137,7 @@ function initLanguageSelector() {
       "Overview": "Overview",
       "Zigbee Configuration": "Zigbee Configuration",
       "Analog Sensor Config": "Analog Sensor Config",
+      "Water balance, leak detection, crop steering": "Water balance, leak detection, crop steering",
       "API and platform addendum": "API and platform addendum",
       "MCP and AI": "MCP and AI",
       "MCP Server": "MCP Server",
@@ -155,6 +160,7 @@ function initLanguageSelector() {
       "Overview": "Übersicht",
       "Zigbee Configuration": "Zigbee-Konfiguration",
       "Analog Sensor Config": "Analoge Sensoren",
+      "Water balance, leak detection, crop steering": "Wasserbilanz, Leckerkennung, Crop Steering",
       "API and platform addendum": "API- und Plattformergänzung",
       "MCP and AI": "MCP und KI",
       "MCP Server": "MCP-Server",
