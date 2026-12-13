@@ -1,0 +1,150 @@
+# Wasserbilanz, Leckerkennung, Durchfluss-Statistik und Crop Steering
+
+Ab Firmware 2.4.0(231), **ESP32 (OpenSprinkler Pro) und OSPi/Linux**. Auf dem ESP8266 (OS 3.x) gibt es davon nur die Wassermenge im Stationslog.
+
+Alle Funktionen sind **aus, bis sie eingerichtet werden**. Ein Update behält Programme, Optionen und Logs; ohne Konfiguration verhält sich der Controller wie bisher. Die Konfiguration liegt in `irrig.json`, der Stand der Wasserbilanz in `irrigst.dat`.
+
+Die App hat für diese Funktionen noch keine Seiten. Bis dahin erfolgt die Einrichtung über die folgenden API-Aufrufe (`pw` = MD5-Hash des Gerätepassworts, `json` = URL-kodiertes JSON-Objekt). Jeder Aufruf antwortet mit Konfiguration und aktuellem Stand seines Bereichs.
+
+## 1. Wassermenge und Durchfluss je Station (`/jl`, `/fs`)
+
+Voraussetzung ist ein Durchflusssensor an SN1 (Option „Sensor 1 Typ“ = Durchfluss).
+
+Stationseinträge im Log (`/jl`) bekommen ein sechstes Feld mit der gemessenen Wassermenge des Laufs:
+
+```
+[Programm, Station, Dauer, Endzeit, Durchflussrate, Menge]
+[3,5,600,1765000000, 4.25,42.00]
+```
+
+- `Durchflussrate`: Impulse pro Minute, wie bisher (mit dem Volumen je Impuls multiplizieren).
+- `Menge`: Impulse des ganzen Laufs mal Volumen je Impuls, in der am Controller eingestellten Durchflusseinheit (Liter oder Gallonen). Die Füllphase der Leitung zählt mit. Einträge älterer Firmware haben fünf Felder.
+- Laufen mehrere Stationen gleichzeitig, kann der Zähler sie nicht trennen; die Menge wird der zuletzt eingeschalteten Station gutgeschrieben, die anderen erhalten `0.00`.
+- MQTT: Die Nachricht `station/<n>` für „aus“ enthält zusätzlich `"volume"`.
+
+Summen je Station und Zeitraum:
+
+`GET /fs?pw=...&hist=30` (die letzten 30 Tage) oder `GET /fs?pw=...&start=<Epoche>&end=<Epoche>` (ganze Tage), optional `&sid=<Station>`.
+
+```json
+{"start":1762387200,"end":1765065599,"fpr":100,
+ "stations":[{"sid":0,"n":12,"dur":7200,"vol":504.00,"avg":4.20,"est":0}],
+ "total":{"n":12,"dur":7200,"vol":504.00}}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `n` | Anzahl der Läufe |
+| `dur` | Laufzeit in Sekunden |
+| `vol` | Wassermenge in der Durchflusseinheit |
+| `avg` | mittlerer Durchfluss, Menge pro Minute |
+| `est` | Läufe ohne Mengenfeld (ältere Firmware); ihre Menge ist aus Durchflussrate × Laufzeit geschätzt |
+| `fpr` | Impulsrate × 100, wie in `/jo` |
+
+## 2. Leckerkennung (`/lk`)
+
+Voraussetzung ist ein Durchflusssensor an SN1. Die Firmware hatte bereits drei Prüfungen, die unverändert bleiben: Durchflussalarm je Station (Sollwert über `/cs`), „kein Durchfluss“ 10 s nach dem Öffnen und „Rohrbruch“, sobald 10 s nach dem letzten Schließen ein einzelner Impuls eintrifft. Neu sind Schwellwerte, Verzögerungen und Aktionen:
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `en` | 0 | 1 = Leckerkennung ein |
+| `ithr` | 0 | Leerlauf-Schwellwert: tolerierter Durchfluss (Menge pro Minute) bei geschlossenen Ventilen; 0 = aus. Ist er gesetzt, ersetzt er die alte Ein-Impuls-Prüfung „Rohrbruch“. |
+| `idly` | 120 | Wartezeit in Sekunden nach dem letzten Schließen (Leitung läuft leer, Druck beruhigt sich) |
+| `iwin` | 300 | Messfenster in Sekunden; der mittlere Durchfluss im Fenster wird mit `ithr` verglichen |
+| `hi` | 0 | erlaubte Überschreitung des gelernten Stationsdurchflusses in Prozent; 0 = aus |
+| `lo` | 0 | erlaubte Unterschreitung des gelernten Stationsdurchflusses in Prozent; 0 = aus |
+| `ddly` | 180 | Sekunden, in denen der Durchfluss nach dem Öffnen oder Schließen eines Ventils ignoriert wird (der Wert direkt nach dem Öffnen taugt nicht) |
+| `hold` | 30 | die Abweichung muss so viele Sekunden anhalten |
+| `act` | 0 | Aktionen als Bits: 1 = laufende Zone(n) bei Abweichung schließen, 2 = alle Stationen stoppen (Masterventile schließen mit), 4 = Sperre: kein Programm startet, bis der Alarm quittiert ist |
+
+Beispiel: `GET /lk?pw=...&json={"en":1,"ithr":0.5,"hi":30,"lo":60,"act":5}`
+
+Der gelernte Stationsdurchfluss ist der Wert, den der Controller schon je Station führt (`favg` in `/jn`, Mittel der letzten Läufe). Eine Station ohne gelernten Wert wird nicht geprüft; bei mehreren offenen Stationen werden die gelernten Werte addiert. Ein Lauf, der mit Alarm endete, wird nicht gelernt.
+
+Benachrichtigungen laufen über die vorhandenen Kanäle und die vorhandenen Ereignis-Schalter (MQTT, E-Mail, IFTTT, App-Benachrichtigungen):
+
+- Leck im Leerlauf: Ereignis „Rohrbruch“ (`NOTIFY_PIPE_BURST`), MQTT-Topic `alert/pipe_burst` mit `{"flow_pulses":n,"flow_rate":x.xx}`
+- Abweichung: Ereignis „Durchflussalarm“ (`NOTIFY_FLOW_ALERT`), MQTT-Topic `station/<n>/alert/flow` mit `{"flow_rate":x.xx,"learned":y.yy,"deviation":"high"|"low"}`
+
+Stand (`st`): `alarm` (0 keiner, 1 Leerlauf, 2 zu hoch, 3 zu niedrig), `lock`, `sid`, `t`, `rate`, `idle` (Durchfluss des letzten Leerlauf-Fensters), `exp`/`cur` (erwarteter und gemessener Durchfluss jetzt), `flow` (1 = Durchflusssensor eingerichtet). `GET /lk?pw=...&clr=1` quittiert Alarm und Sperre. Die Sperre liegt im RAM; ein Neustart hebt sie auf.
+
+## 3. Wasserbilanz je Zone (`/wb`)
+
+Tägliche Bodenwasserbilanz nach FAO-56: Das Defizit der Wurzelzone `Dr` (mm) jeder eingerichteten Zone wächst um `ET0 × Kc` und sinkt um wirksamen Niederschlag und Beregnung. Startet ein Programm mit **eingeschalteter Wetteranpassung**, läuft eine verwaltete Zone genau so lange, wie zum Auffüllen des Defizits nötig ist, oder wird ausgelassen, solange das Defizit unter dem erlaubten Wert liegt. Für diese Zonen ersetzt die Bilanz die prozentuale Skalierung (Wetter- und Sensoranpassung), damit Regen und Verdunstung nicht doppelt zählen; eine Bewässerungsbeschränkung gilt weiter. Programme ohne Wetteranpassung, manuelle Läufe und Einmal-Programme bleiben unverändert.
+
+Globale Schlüssel:
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `en` | 0 | 1 = Wasserbilanz ein |
+| `et0` | 0 | Sensornummer, die ET0 in mm/Tag liefert (z. B. Sensortyp 109 „Wetterdienst ETO“) |
+| `rain` | 0 | Sensornummer, die den Niederschlag des Tages liefert (z. B. Typ 106, mm); der höchste Wert des Tages zählt |
+| `temp` | 0 | Lufttemperatur-Sensor für den Ersatzweg: ohne ET0-Sensor ergibt sich ET0 aus Tagesminimum und -maximum nach Hargreaves-Samani (braucht den Gerätestandort) |
+| `et0d` | 0 | ET0 in mm/Tag, wenn keine Quelle liefert; 0 = an dem Tag keine Verdunstung |
+| `reff` | 80 | wirksamer Anteil des Niederschlags in Prozent |
+| `zones` | [] | Liste der verwalteten Zonen |
+
+Je Zone:
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `sid` | – | Stationsindex (ab 0) |
+| `kc` | 1.0 | Pflanzenkoeffizient (Rasen etwa 0,8) |
+| `pr` | 0 | Niederschlagsrate der Zone in mm/h. Ohne sie wird die Zone nicht verändert. |
+| `area` | 0 | beregnete Fläche in m². Mit Fläche und Durchflusssensor ist die Beregnungsgabe gemessene Menge (Liter) / Fläche statt Laufzeit × `pr`. |
+| `fc`, `wp` | 30, 12 | Feldkapazität und Welkepunkt in % VWC |
+| `root` | 200 | Wurzeltiefe in mm; TAW = (fc − wp)/100 × root |
+| `mad` | 50 | erlaubtes Defizit in Prozent von TAW; darunter wird der Lauf ausgelassen |
+| `eff` | 80 | Wirkungsgrad der Beregnung in Prozent |
+| `max` | 100 | Obergrenze der Laufzeit in Prozent der programmierten Zeit (0 = keine) |
+| `sn` | 0 | Nummer des Bodenfeuchtesensors (VWC in %, z. B. Truebner SMT100) |
+| `sw` | 100 | Gewicht des Sensors in Prozent: Defizit = Modell × (1 − sw) + (fc − VWC)/100 × root × sw. Messwerte älter als 6 h werden ignoriert. |
+
+Beispiel (Rasen, SMT100 als Sensor 3, ET0 von Sensor 10, Regen von Sensor 11):
+
+```
+GET /wb?pw=...&json={"en":1,"et0":10,"rain":11,"zones":[{"sid":0,"kc":0.8,"pr":15,"fc":30,"wp":12,"root":150,"sn":3}]}
+```
+
+Der Tag wird um Mitternacht Ortszeit abgeschlossen. Stand je Zone: `d` Defizit jetzt, `dm` Defizit laut Modell, `taw`, `raw` (Schwelle), `sok` (Sensor verwendet), `rt` (Laufzeit in Sekunden, die jetzt auffüllen würde), `lmm`/`lt` (letzte Beregnung). Globaler Stand `st`: `et0`, `rain`, `src` des letzten Tagesschritts (0 keine, 1 Sensor, 2 Hargreaves, 3 manuell, 4 Standardwert), `cet0`/`crain` heute gesammelt.
+
+Weitere Parameter: `&et0=4.2&rain=0` gibt die Tageswerte von Hand vor (für einen Tag, hat Vorrang vor den Sensoren), `&sid=0&d=12.5` setzt das Defizit einer Zone, `&step=1` schließt den Tag sofort ab (Test).
+
+## 4. Crop Steering (`/cg`)
+
+Bewässerung nach Substratfeuchte (VWC) in Phasen, für Gewächshaus- und Topfkulturen. Je Zone und Tag:
+
+- **Dryback** (außerhalb des Fensters): keine Bewässerung.
+- **P1 Sättigung** (ab `p1`): Shots, bis `vt` erreicht ist, längstens bis `p2`.
+- **P2 Erhaltung** (bis `p3`): ein Shot, sobald die VWC unter `vm` fällt.
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `en` | 0 | 1 = Crop Steering ein (global) |
+| `sid` | – | Stationsindex (ab 0) |
+| `sn` | 0 | Nummer des VWC-Sensors (%) |
+| `ec` | 0 | Nummer des EC-Sensors, 0 = keiner |
+| `p1`, `p2`, `p3` | 480, 660, 960 | Minuten nach Mitternacht: Beginn P1, spätester Beginn P2, Ende des Fensters. Das Fenster darf nicht über Mitternacht reichen. |
+| `vt`, `vm` | 45, 40 | Ziel-VWC und Erhaltungsschwelle in % |
+| `shot` | 30 | Shot-Größe in Sekunden |
+| `gap` | 900 | Pause nach einem Shot in Sekunden |
+| `max` | 20 | höchstens so viele Shots pro Tag (0 = keine Grenze) |
+| `ecm` | 0 | EC-Grenze; ab ihr wird der Shot vergrößert und das Substrat auf `vt` gehalten (Spülen). 0 = EC nicht verwendet |
+| `ecb` | 25 | Vergrößerung des Shots in Prozent, solange die EC zu hoch ist |
+| `stale` | 1800 | Messwerte, die älter sind als so viele Sekunden, werden nicht verwendet |
+
+Beispiel: `GET /cg?pw=...&json={"en":1,"zones":[{"sid":2,"sn":5,"p1":480,"p2":660,"p3":960,"vt":45,"vm":40,"shot":30,"gap":900}]}`
+
+Ohne gültigen VWC-Wert gibt es keinen Shot. Keine Shots, solange der Controller deaktiviert oder pausiert ist oder ein Leckalarm sperrt. Shots erscheinen im Log mit Programmnummer 253 (dieselbe Nummer wie bei Sensor-Monitoren). Eine gesteuerte Zone nicht zusätzlich in ein Programm aufnehmen. Stand je Zone: `ph` (0 Dryback, 1 P1, 2 P2), `n` Shots heute, `vwc`, `peak`, `db` (bisheriger Dryback in % VWC), `next`. Die Zähler liegen im RAM; nach einem Neustart beginnt der Tag wieder mit null Shots.
+
+## 5. Matter (`/jm`, nur Matter-Variante der Firmware)
+
+Die Matter-Variante stellt bereits jede Station als Water Valve, Programme als On/Off Plug-in Unit und Bodenfeuchtesensoren als Humidity Sensor bereit. Neue Optionen, gesetzt mit `GET /jm?pw=...&stn=0|1&flow=0|1&irr=0|1` und nach einem Neustart wirksam:
+
+| Option | Bedeutung |
+|---|---|
+| `stn=1` | Stationen als On/Off Plug-in Unit statt Water Valve, für Steuerzentralen, die den Gerätetyp Water Valve nicht anzeigen |
+| `flow=1` | zusätzlicher Flow-Sensor-Endpunkt (Flow Measurement in 0,1 m³/h, berechnet aus dem Durchflusssensor; setzt Liter als Durchflusseinheit voraus) |
+| `irr=1` | zusätzlicher Endpunkt mit dem Matter-1.5-Gerätetyp Irrigation System (0x0040); Water-Valve- und Flow-Sensor-Endpunkte hängen als Teile daran. Nicht zusammen mit `stn=1`. |
+
+Der Matter-1.5-Gerätetyp Soil Sensor wird noch nicht angeboten: Das esp-matter in den aktuellen Build-Bibliotheken kennt den Soil-Measurement-Cluster nicht. Jede Option belegt einen der 15 dynamischen Endpunkte.

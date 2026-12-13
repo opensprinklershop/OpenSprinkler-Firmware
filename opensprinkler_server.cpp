@@ -84,6 +84,7 @@ static void emit_monthly_water_backup_json(T &bfill) {
 #include "ieee802154_config.h"
 #include "online_update.h"
 #include "ui_local.h"
+#include "irrigation_ext.h"
 #include "loop_prof.h"
 
 #if defined(ESP32) && defined(USE_OTF)
@@ -3643,6 +3644,27 @@ void server_json_debug_log(OTF_PARAMS_DEF) {
 void server_json_matter(OTF_PARAMS_DEF) {
 	if(!api_begin(OTF_PARAMS)) return;
 
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	// Presentation options (take effect after a restart):
+	//   stn=1  stations as On/Off Plug-in Unit instead of Water Valve
+	//   flow=1 additional Flow Sensor endpoint
+	//   irr=1  additional Irrigation System endpoint (Matter 1.5), valves attached as parts
+	{
+		IrrigMatterOpts mo = irrig_matter_opts();
+		bool changed = false;
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("stn"), true)) { mo.stn = atoi(tmp_buffer) ? 1 : 0; changed = true; }
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("flow"), true)) { mo.flow = atoi(tmp_buffer) ? 1 : 0; changed = true; }
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("irr"), true)) { mo.irr = atoi(tmp_buffer) ? 1 : 0; changed = true; }
+		if (changed) {
+			JsonDocument doc;
+			doc["stn"] = mo.stn;
+			doc["flow"] = mo.flow;
+			doc["irr"] = mo.irr;
+			irrig_ext_set("mt", doc.as<ArduinoJson::JsonVariantConst>());
+		}
+	}
+#endif
+
 	bfill.emit_p(PSTR("{"));
 
 	// Check if Matter mode is active
@@ -3683,6 +3705,10 @@ void server_json_matter(OTF_PARAMS_DEF) {
 	             os.iopts[IOPT_WATER_PERCENTAGE]);
 	emit_json_object_value_or_empty(wt_rawData, TMP_BUFFER_SIZE);
 	bfill.emit_p(PSTR(",\"wterr\":$D,\"wtreason\":$D"), wt_errCode, wt_errReason);
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	bfill.emit_p(PSTR(",\"opts\":{\"stn\":$D,\"flow\":$D,\"irr\":$D}"),
+	             irrig_matter_opts().stn, irrig_matter_opts().flow, irrig_matter_opts().irr);
+#endif
 
 	bfill.emit_p(PSTR("}"));
 	handle_return(HTML_OK);
@@ -8143,6 +8169,227 @@ typedef void (*URLHandler)(OTF_PARAMS_DEF);
  * The order must exactly match the order of the
  * handler functions below
  */
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+#define IRRIG_JSON_PARAM_MAX 6144  // upper bound of the url-encoded "json" parameter
+
+/** Shared body of /wb, /lk and /cg: optional "json" parameter replaces the
+ *  configuration of the section, the reply is always configuration + state. */
+static void server_irrig_section(OTF_PARAMS_DEF, const char *section) {
+	char *jbuf = (char*)malloc(IRRIG_JSON_PARAM_MAX);
+	if (!jbuf) handle_return(HTML_DATA_MISSING);
+	if (findKeyVal(FKV_SOURCE, jbuf, IRRIG_JSON_PARAM_MAX, PSTR("json"), true)) {
+		urlDecodeAndUnescape(jbuf);
+		bool ok = false;
+		{
+			JsonDocument doc;
+			if (deserializeJson(doc, jbuf) == DeserializationError::Ok) {
+				ok = irrig_ext_set(section, doc.as<ArduinoJson::JsonVariantConst>());
+			}
+		}
+		free(jbuf);
+		if (!ok) handle_return(HTML_DATA_FORMATERROR);
+	} else {
+		free(jbuf);
+	}
+
+	char *out = NULL;
+	size_t len = 0;
+	{
+		JsonDocument doc;
+		irrig_ext_get(section, doc.to<ArduinoJson::JsonObject>());
+		len = measureJson(doc);
+		out = (char*)malloc(len + 1);
+		if (out) serializeJson(doc, out, len + 1);
+	}
+	if (!out) handle_return(HTML_DATA_MISSING);
+
+	rewind_ether_buffer();
+	print_header(OTF_PARAMS);
+	// send in chunks so the reply never overflows the output buffer
+	char chunk[257];
+	size_t pos = 0;
+	while (pos < len) {
+		size_t n = (len - pos) < (sizeof(chunk) - 1) ? (len - pos) : (sizeof(chunk) - 1);
+		memcpy(chunk, out + pos, n);
+		chunk[n] = 0;
+		bfill.emit_p(PSTR("$S"), chunk);
+		send_packet(OTF_PARAMS);
+		pos += n;
+	}
+	free(out);
+	handle_return(HTML_OK);
+}
+
+/**
+ * wb
+ * Water balance per zone (FAO-56): get/set configuration, state
+ * Command: /wb?pw=xxx[&json={...}][&et0=x&rain=x][&sid=x&d=x][&step=1]
+ *
+ * json: replaces the configuration (url-encoded JSON object)
+ * et0, rain: feed today's ET0 / rain in mm by hand (override the sensors for one day)
+ * sid, d: set the depletion of zone sid to d mm
+ * step=1: close the day now (runs the daily balance step)
+ */
+void server_irrig_wb(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+
+	float et0 = -1, rain = -1;
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("et0"), true)) et0 = atof(tmp_buffer);
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("rain"), true)) rain = atof(tmp_buffer);
+	if (et0 >= 0 || rain >= 0) irrig_wb_feed(et0, rain);
+
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("sid"), true)) {
+		int sid = atoi(tmp_buffer);
+		if (sid < 0 || sid >= os.nstations) handle_return(HTML_DATA_OUTOFBOUND);
+		if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("d"), true)) handle_return(HTML_DATA_MISSING);
+		if (!irrig_wb_set_depletion((unsigned char)sid, atof(tmp_buffer))) handle_return(HTML_DATA_OUTOFBOUND);
+	}
+
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("step"), true) && atoi(tmp_buffer) > 0) {
+		irrig_wb_step_now();
+	}
+
+	server_irrig_section(OTF_PARAMS, "wb");
+}
+
+/**
+ * lk
+ * Leak detection: get/set configuration, state
+ * Command: /lk?pw=xxx[&json={...}][&clr=1]
+ *
+ * json: replaces the configuration (url-encoded JSON object)
+ * clr=1: clear a pending alarm and the lockout
+ */
+void server_irrig_leak(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("clr"), true) && atoi(tmp_buffer) > 0) {
+		irrig_leak_clear();
+	}
+	server_irrig_section(OTF_PARAMS, "lk");
+}
+
+/**
+ * cg
+ * Crop steering: get/set configuration, state
+ * Command: /cg?pw=xxx[&json={...}]
+ */
+void server_irrig_crop(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+	server_irrig_section(OTF_PARAMS, "cs");
+}
+
+/**
+ * fs
+ * Flow statistics: runs, run time and water volume per station over a period,
+ * summed up from the station records of the log.
+ * Command: /fs?pw=xxx&hist=n            (the past n days)
+ *          /fs?pw=xxx&start=xxx&end=xxx (epoch times, whole days)
+ *          optional &sid=x              (one station only)
+ *
+ * Station records written before this firmware have no volume field; their
+ * volume is estimated from flow rate * run time ("est" counts these runs).
+ */
+void server_flow_stats(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+
+	unsigned int start, end;
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("hist"), true)) {
+		int hist = atoi(tmp_buffer);
+		if (hist < 0 || hist > 365) handle_return(HTML_DATA_OUTOFBOUND);
+		end = os.now_tz() / 86400L;
+		start = end - hist;
+	} else {
+		if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("start"), true)) handle_return(HTML_DATA_MISSING);
+		start = strtoul(tmp_buffer, NULL, 0) / 86400L;
+		if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("end"), true)) handle_return(HTML_DATA_MISSING);
+		end = strtoul(tmp_buffer, NULL, 0) / 86400L;
+		if ((start>end) || (end-start)>365)  handle_return(HTML_DATA_OUTOFBOUND);
+	}
+	int only_sid = -1;
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("sid"), true)) {
+		only_sid = atoi(tmp_buffer);
+		if (only_sid < 0 || only_sid >= MAX_NUM_STATIONS) handle_return(HTML_DATA_OUTOFBOUND);
+	}
+
+	struct FlowStat { uint32_t dur; float vol; uint16_t n; uint16_t est; };
+	FlowStat *stats = (FlowStat*)calloc(MAX_NUM_STATIONS, sizeof(FlowStat));
+	if (!stats) handle_return(HTML_DATA_MISSING);
+	const float vpp = os.get_flow_volume_per_pulse();
+
+	for(unsigned int i=start;i<=end;i++) {
+		snprintf(tmp_buffer, TMP_BUFFER_SIZE_L , "%d", i);
+		make_logfile_name(tmp_buffer);
+
+#if defined(ESP8266) || defined(ESP32)
+		File file = LittleFS.open(tmp_buffer, "r");
+		if(!file) continue;
+#else
+		FILE *file = fopen(get_filename_fullpath(tmp_buffer), "rb");
+		if(!file) continue;
+#endif
+		while(true) {
+		#if defined(ESP8266) || defined(ESP32)
+			int result = file_fgets(file, tmp_buffer, TMP_BUFFER_SIZE);
+			if (result <= 0) { file.close(); break; }
+			tmp_buffer[result]=0;
+		#else
+			if(!fgets(tmp_buffer, TMP_BUFFER_SIZE, file)) { fclose(file); break; }
+		#endif
+			// station record: [pid,sid,duration,endtime(,flow rate(,volume))]
+			// every other record has a quoted type name in the second field
+			char *p = tmp_buffer;
+			if (*p != '[') continue;
+			char *e;
+			strtol(p + 1, &e, 10);                 // program
+			if (*e != ',' || e[1] == '"') continue;
+			long sid = strtol(e + 1, &e, 10);
+			if (*e != ',' || sid < 0 || sid >= MAX_NUM_STATIONS) continue;
+			if (only_sid >= 0 && sid != only_sid) continue;
+			unsigned long dur = strtoul(e + 1, &e, 10);
+			if (*e != ',') continue;
+			strtoul(e + 1, &e, 10);                // end time
+			FlowStat &fs = stats[sid];
+			if (fs.n < 0xFFFF) fs.n++;
+			fs.dur += dur;
+			if (*e != ',') continue;               // no flow sensor at that time
+			float rate = strtod(e + 1, &e);        // pulses per minute
+			if (*e == ',') {
+				fs.vol += strtod(e + 1, &e);
+			} else if (rate > 0) {
+				fs.vol += rate * vpp * (float)dur / 60.0f;
+				if (fs.est < 0xFFFF) fs.est++;
+			}
+		}
+	}
+
+	rewind_ether_buffer();
+	print_header(OTF_PARAMS);
+	bfill.emit_p(PSTR("{\"start\":$L,\"end\":$L,\"fpr\":$D,\"stations\":["),
+		(unsigned long)start * 86400UL, (unsigned long)end * 86400UL + 86399UL, os.get_flow_pulse_rate_100());
+	unsigned long tn = 0, tdur = 0;
+	float tvol = 0;
+	bool comma = false;
+	char vbuf[24], abuf[24];
+	for (int sid = 0; sid < MAX_NUM_STATIONS; sid++) {
+		const FlowStat &fs = stats[sid];
+		if (!fs.n) continue;
+		tn += fs.n; tdur += fs.dur; tvol += fs.vol;
+		snprintf(vbuf, sizeof(vbuf), "%.2f", fs.vol);
+		snprintf(abuf, sizeof(abuf), "%.2f", fs.dur ? fs.vol * 60.0f / (float)fs.dur : 0.0f);
+		if (comma) bfill.emit_p(PSTR(","));
+		comma = true;
+		bfill.emit_p(PSTR("{\"sid\":$D,\"n\":$D,\"dur\":$L,\"vol\":$S,\"avg\":$S,\"est\":$D}"),
+			sid, (int)fs.n, (unsigned long)fs.dur, vbuf, abuf, (int)fs.est);
+		if (available_ether_buffer() <= 0) send_packet(OTF_PARAMS);
+	}
+	free(stats);
+	snprintf(vbuf, sizeof(vbuf), "%.2f", tvol);
+	bfill.emit_p(PSTR("],\"total\":{\"n\":$L,\"dur\":$L,\"vol\":$S}}"), tn, tdur, vbuf);
+	handle_return(HTML_OK);
+}
+#endif // OS_ENABLE_IRRIGATION_EXT
+
 const char _url_keys[] PROGMEM =
 	"cv"
 	"jc"
@@ -8246,6 +8493,12 @@ const char _url_keys[] PROGMEM =
 #elif defined(ESP8266)
 	"fy"
 	"fc"
+#endif
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	"wb"  // water balance per zone: configuration and state
+	"lk"  // leak detection: configuration and state
+	"cg"  // crop steering: configuration and state
+	"fs"  // flow statistics per station and period
 #endif
 	;
 
@@ -8354,6 +8607,12 @@ const URLHandler urls[] PROGMEM = {
 #elif defined(ESP8266)
 	server_fyta_query_plants, // fy
 	server_fyta_get_credentials, //fc
+#endif
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	server_irrig_wb,    // wb
+	server_irrig_leak,  // lk
+	server_irrig_crop,  // cg
+	server_flow_stats,  // fs
 #endif
 };
 

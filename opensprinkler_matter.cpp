@@ -66,6 +66,16 @@ bool operator!=(const PSRAMAllocator<T>&, const PSRAMAllocator<U>&) { return fal
 extern OpenSprinkler os;
 extern ProgramData pd;
 
+#include "irrigation_ext.h"
+
+// Matter 1.5 device type "Irrigation System". The esp-matter release in the
+// Arduino libs (1.5) has no helper for it yet, so the endpoint is assembled by
+// hand: Descriptor cluster + device type id, the Water Valve endpoints (and the
+// Flow Sensor endpoint) are attached as parts. Opt-in (option "irr", /jm).
+// -D DISABLE_MATTER_IRRIGATION_SYSTEM removes the code.
+#define OS_MATTER_IRRIGATION_SYSTEM_DEVICE_TYPE_ID      0x0040
+#define OS_MATTER_IRRIGATION_SYSTEM_DEVICE_TYPE_VERSION 1
+
 class MatterWaterValve : protected ArduinoMatter, public MatterEndPoint, public chip::app::Clusters::ValveConfigurationAndControl::Delegate {
 public:
   using EndPointCB = std::function<bool(bool)>;
@@ -242,7 +252,11 @@ namespace {
   // NOTE: std::unordered_map cannot use EXT_RAM_BSS_ATTR - has internal hash table pointers
   // The PSRAMAllocator handles dynamic allocations in PSRAM
   StationMap stations;
+  ProgramMap station_plugs;  // stations shown as On/Off Plug-in Unit (option "stn", for controllers without Water Valve support)
   ProgramMap programs;
+  uint16_t flow_endpoint_id = 0;              // Flow Sensor endpoint (option "flow"), 0 = none
+  esp_matter::endpoint_t *irrigation_ep = nullptr; // Irrigation System endpoint (option "irr")
+  uint16_t flow_last_reported = 0xFFFF;
   BinarySensorLightMap binary_sensor_lights;
   TempSensorMap temp_sensors;
   HumiditySensorMap humidity_sensors;
@@ -639,9 +653,82 @@ void matter_event_handler(matterEvent_t event, const chip::DeviceLayer::ChipDevi
   }
 }
 
+// ====== Irrigation System / Flow Sensor ======
+static void attach_to_irrigation_system(uint16_t endpoint_id) {
+  if (!irrigation_ep || !endpoint_id) return;
+  esp_matter::endpoint_t *ep = esp_matter::endpoint::get(esp_matter::node::get(), endpoint_id);
+  if (ep) esp_matter::endpoint::set_parent_endpoint(ep, irrigation_ep);
+}
+
+/** Number of endpoints create_irrigation_endpoints() is going to need. */
+int irrigation_endpoints_wanted() {
+  const IrrigMatterOpts &opts = irrig_matter_opts();
+  int n = 0;
+#if !defined(DISABLE_MATTER_IRRIGATION_SYSTEM)
+  if (opts.irr && !opts.stn && !irrigation_ep) n++;
+#endif
+  if (opts.flow && !flow_endpoint_id && os.iopts[IOPT_SENSOR1_TYPE] == SENSOR_TYPE_FLOW) n++;
+  return n;
+}
+
+/** Optional endpoints: Irrigation System (parent of the valves) and Flow Sensor.
+ *  Called after the station endpoints exist (they create the Matter node).
+ *  Both are created once; changing the options needs a restart. */
+void create_irrigation_endpoints(int &budget) {
+  const IrrigMatterOpts &opts = irrig_matter_opts();
+  if (!esp_matter::node::get()) return;
+#if !defined(DISABLE_MATTER_IRRIGATION_SYSTEM)
+  if (opts.irr && !opts.stn && !irrigation_ep && budget > 0) {
+    esp_matter::endpoint_t *ep = esp_matter::endpoint::create(esp_matter::node::get(), ENDPOINT_FLAG_NONE, nullptr);
+    if (ep) {
+      esp_matter::cluster::descriptor::config_t desc_config;
+      esp_matter::cluster::descriptor::create(ep, &desc_config, CLUSTER_FLAG_SERVER);
+      esp_matter::endpoint::add_device_type(ep, OS_MATTER_IRRIGATION_SYSTEM_DEVICE_TYPE_ID,
+                                            OS_MATTER_IRRIGATION_SYSTEM_DEVICE_TYPE_VERSION);
+      irrigation_ep = ep;
+      budget--;
+      for (auto &kv : stations) {
+        if (kv.second) attach_to_irrigation_system(kv.second->getEndPointId());
+      }
+      DEBUG_PRINTF("[Matter] Irrigation System endpoint %d\n", esp_matter::endpoint::get_id(ep));
+    }
+  }
+#endif
+  if (opts.flow && !flow_endpoint_id && budget > 0 && os.iopts[IOPT_SENSOR1_TYPE] == SENSOR_TYPE_FLOW) {
+    esp_matter::endpoint::flow_sensor::config_t flow_config;
+    flow_config.flow_measurement.flow_measured_value = nullable<uint16_t>(0);
+    flow_config.flow_measurement.flow_min_measured_value = nullable<uint16_t>(0);
+    flow_config.flow_measurement.flow_max_measured_value = nullable<uint16_t>(65534);
+    esp_matter::endpoint_t *ep = esp_matter::endpoint::flow_sensor::create(
+      esp_matter::node::get(), &flow_config, ENDPOINT_FLAG_NONE, nullptr);
+    if (ep) {
+      flow_endpoint_id = esp_matter::endpoint::get_id(ep);
+      flow_last_reported = 0;
+      budget--;
+      attach_to_irrigation_system(flow_endpoint_id);
+      DEBUG_PRINTF("[Matter] Flow Sensor endpoint %d\n", flow_endpoint_id);
+    }
+  }
+}
+
+/** Report the current flow. Flow Measurement counts in 0.1 m3/h; the firmware
+ *  flow unit is taken as litres (1 l/min = 0.06 m3/h). */
+void update_flow_value() {
+  if (!flow_endpoint_id) return;
+  float lpm = os.flowcount_rt ? (float)os.flowcount_rt / (float)FLOWCOUNT_RT_WINDOW * 60.0f * os.get_flow_volume_per_pulse() : 0.0f;
+  float v = lpm * 0.6f + 0.5f;
+  uint16_t value = v > 65534.0f ? 65534 : (uint16_t)v;
+  if (value == flow_last_reported) return;
+  esp_matter_attr_val_t val = esp_matter_nullable_uint16(nullable<uint16_t>(value));
+  esp_matter::attribute::update(flow_endpoint_id, chip::app::Clusters::FlowMeasurement::Id,
+    chip::app::Clusters::FlowMeasurement::Attributes::MeasuredValue::Id, &val);
+  flow_last_reported = value;
+}
+
 // ====== Station Management ======
 void create_station_endpoints(int &budget) {
   DEBUG_PRINTF("[Matter] Creating endpoints for %d stations\n", os.nstations);
+  const bool as_plug = irrig_matter_opts().stn != 0;
   
   for(uint8_t sid = 0; sid < os.nstations; sid++) {
     uint8_t bid = sid >> 3, sbit = sid & 0x07;
@@ -651,6 +738,27 @@ void create_station_endpoints(int &budget) {
     if (budget <= 0) {
       DEBUG_PRINTLN(F("[Matter] Dynamic endpoint budget exhausted (stations)"));
       break;
+    }
+
+    if (as_plug) {
+      // Fallback presentation: On/Off Plug-in Unit. Some controllers (Apple Home)
+      // do not show the Water Valve device type.
+      void *pmem = heap_caps_malloc(sizeof(MatterOnOffPlugin), MALLOC_CAP_SPIRAM);
+      if (!pmem) {
+        DEBUG_PRINTLN(F("[Matter] PSRAM allocation failed for station"));
+        continue;
+      }
+      station_plugs[sid] = std::unique_ptr<MatterOnOffPlugin>(new(pmem) MatterOnOffPlugin());
+      if (station_plugs[sid]->begin(((os.station_bits[bid] >> sbit) & 1) != 0)) {
+        budget--;
+        station_plugs[sid]->onChange([sid](bool value) {
+          DEBUG_PRINTF("[Matter] Station %d -> %s\n", sid, value ? "ON" : "OFF");
+          if(value) OSMatter::instance().station_on(sid);
+          else OSMatter::instance().station_off(sid);
+          return true;
+        });
+      }
+      continue;
     }
 
     // Allocate endpoint in PSRAM
@@ -664,6 +772,7 @@ void create_station_endpoints(int &budget) {
     
     if(stations[sid]->begin(is_on)) {
       budget--;
+      attach_to_irrigation_system(stations[sid]->getEndPointId());
       stations[sid]->onChange([sid](bool value) {
         DEBUG_PRINTF("[Matter] Station %d -> %s\n", sid, value ? "ON" : "OFF");
         if(value) OSMatter::instance().station_on(sid);
@@ -672,7 +781,7 @@ void create_station_endpoints(int &budget) {
       });
     }
   }
-  DEBUG_PRINTF("[Matter] %zu station endpoints created\n", stations.size());
+  DEBUG_PRINTF("[Matter] %zu station endpoints created\n", stations.size() + station_plugs.size());
 }
 
 // ====== Program Management ======
@@ -924,7 +1033,14 @@ void OSMatter::init() {
   #endif
   
   int endpoint_budget = kMaxDynamicEndpoints;
-  create_station_endpoints(endpoint_budget);
+  {
+    // keep room for the optional Irrigation System / Flow Sensor endpoints
+    int reserved = irrigation_endpoints_wanted();
+    endpoint_budget -= reserved;
+    create_station_endpoints(endpoint_budget);
+    endpoint_budget += reserved;
+    create_irrigation_endpoints(endpoint_budget);
+  }
   create_program_endpoints(endpoint_budget);
   create_binary_sensor_endpoints(endpoint_budget);
   create_sensor_endpoints(endpoint_budget);
@@ -1036,12 +1152,15 @@ void OSMatter::loop() {
   if(current_sig != config_signature) {
     DEBUG_PRINTLN(F("[Matter] Config changed - reinitializing"));
     stations.clear();
+    station_plugs.clear();
     programs.clear();
     binary_sensor_lights.clear();
     temp_sensors.clear();
     humidity_sensors.clear();
     pressure_sensors.clear();
     int endpoint_budget = kMaxDynamicEndpoints;
+    if (irrigation_ep) endpoint_budget--;
+    if (flow_endpoint_id) endpoint_budget--;
     create_station_endpoints(endpoint_budget);
     create_program_endpoints(endpoint_budget);
     create_binary_sensor_endpoints(endpoint_budget);
@@ -1056,6 +1175,7 @@ void OSMatter::loop() {
     matter_sync_device_name();
     if (commissioned) {
       update_sensor_values();
+      update_flow_value();
     }
     last_update = millis();
   }
@@ -1071,6 +1191,20 @@ void OSMatter::update_station(uint8_t sid, bool is_on) {
       return;
     }
     it->second->setOpen(is_on);
+    if (lock_status == esp_matter::lock::SUCCESS) {
+      esp_matter::lock::chip_stack_unlock();
+    }
+    return;
+  }
+  auto pit = station_plugs.find(sid);
+  if(pit != station_plugs.end() && pit->second) {
+    esp_matter::lock::status_t lock_status =
+      esp_matter::lock::chip_stack_lock(pdMS_TO_TICKS(100));
+    if (lock_status == esp_matter::lock::FAILED) {
+      DEBUG_PRINTLN(F("[Matter] Station update skipped: CHIP lock timeout"));
+      return;
+    }
+    pit->second->setOnOff(is_on);
     if (lock_status == esp_matter::lock::SUCCESS) {
       esp_matter::lock::chip_stack_unlock();
     }

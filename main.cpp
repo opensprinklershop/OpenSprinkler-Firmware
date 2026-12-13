@@ -50,6 +50,7 @@
 #include "matter_ble_optimize.h"
 #include "online_update.h"
 #include "ui_local.h"
+#include "irrigation_ext.h"
 #include "loop_guard.h"
 #include "loop_prof.h"
 #include "eth_w5500.h"
@@ -239,6 +240,10 @@ static void flow_count_restore() {
 }
 unsigned char prev_flow_state = HIGH;
 float flow_last_gpm=0;
+/** Metered volume of the station run that ended last (pulses * volume per pulse,
+ *  whole run including the pipe fill phase), 0 if the run was not metered. It is
+ *  written to the station log record next to the flow rate. */
+float flow_last_volume=0;
 // Pulses and start time of the current station run. The RAH measurement above
 // ignores the first 90 s of a run (pipe fill); runs shorter than that always
 // logged 0 L/min (ticket 6RM-3W9-ATH4). When that window yields fewer than two
@@ -309,6 +314,9 @@ static bool flow_alert_exceeded(unsigned char sid, float flow_pulse_per_min) {
 
 static inline void update_station_flow_average(unsigned char sid, float flow_last_pulse_per_min, float flow_volume_per_pulse) {
 	if (flow_last_pulse_per_min <= 0.0f || sid >= MAX_NUM_STATIONS) return;
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	if (irrig_leak_skip_learning(sid)) return; // run ended with a flow alarm: do not learn its flow
+#endif
 
 	uint16_t avg_flow = (uint16_t)(flow_last_pulse_per_min * flow_volume_per_pulse * 100.0f);
 	uint16_t current = os.get_flow_avg_value(sid);
@@ -856,6 +864,9 @@ void do_setup() {
 
 	// Initialize legacy sensor API (for prog_adjust, monitors, MQTT subscriptions)
 	sensor_api_init(true);
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	irrig_ext_init();
+#endif
 	log_heap_snapshot("after sensor_api_init");
 
 	#if defined(ESP32)
@@ -923,6 +934,9 @@ void do_setup() {
 
 	// Initialize legacy sensor API (for prog_adjust, monitors, MQTT subscriptions)
 	sensor_api_init(true);
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+	irrig_ext_init();
+#endif
 
 	initialize_otf();
 	// Delayed initialization: sensor_api_connect at 10s, matter_init at 15s
@@ -1769,6 +1783,10 @@ void do_loop()
 			}
 			// Pipe burst check: no station running but flow sensor still counting
 			if (pipeburst_check_time && now_ms >= pipeburst_check_time) {
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+				// with a configured idle threshold the leak detection decides (settle time + window)
+				if (irrig_leak_idle_enabled()) pipeburst_flow_snapshot = flow_count;
+#endif
 				if (flow_count != pipeburst_flow_snapshot) {
 					notif.add(NOTIFY_PIPE_BURST, (int32_t)(flow_count - pipeburst_flow_snapshot));
 				}
@@ -1803,6 +1821,11 @@ void do_loop()
 				}
 			}
 		}
+
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+		// ====== Water balance, leak detection, crop steering ======
+		irrig_ext_second(curr_time);
+#endif
 
 		// ====== Schedule program data ======
 		ulong curr_minute = curr_time / 60;
@@ -1849,6 +1872,14 @@ void do_loop()
 					if (is_program_blocked_by_monitor(pid)) {
 						continue;
 					}
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+					// leak alarm with lockout: start nothing until the alarm is cleared (/lk?clr=1)
+					if (irrig_leak_lockout() && prog.name[0] != ':') {
+						notif.add(NOTIFY_PROGRAM_SCHED, pid, -1, 0);
+						if (will_delete) pd.del(pid);
+						continue;
+					}
+#endif
 					// program match found
 					// check and process special program command
 					if(process_special_program_command(prog.name, curr_time))	continue;
@@ -1912,6 +1943,16 @@ void do_loop()
 								case BELOW_MINIMAL_MINUTES: if (water_time < below_value*60) water_time = below_value*60; break;
 								case BELOW_DISABLED_MINUTES: if (water_time < below_value*60) water_time = 0; break;
 							}
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+							// Zones managed by the water balance: the run time comes from the
+							// depletion of the root zone (0 = skip) and replaces the weather /
+							// sensor scaling above, so rain and ET are not counted twice.
+							// Only for programs with weather adjustment; a watering restriction stays in force.
+							if (prog.use_weather && wt_restricted == 0) {
+								long wb_time = irrig_wb_program_runtime(sid, water_time_resolve(prog.durations[sid]));
+								if (wb_time >= 0) water_time = (ulong)wb_time;
+							}
+#endif
 
 							if (water_time) {
 								// check if water time is still valid
@@ -2338,6 +2379,7 @@ void turn_on_station(unsigned char sid, ulong duration) {
 			else flow_last_gpm = (float) 60000 / (float)((flow_stop-flow_begin) / (flow_gallons - 1));
 		}// RAH calculate GPM, 1 pulse per gallon
 		else {flow_last_gpm = flow_short_run_rate();}  // fewer than two pulses after the 90 s window: use the whole run
+		flow_last_volume = (float)flow_run_pulses * os.get_flow_volume_per_pulse();
 		update_station_flow_average((unsigned char)flow_sid, flow_last_gpm, os.get_flow_volume_per_pulse());
 
 		unsigned char qid = pd.station_qid[flow_sid];
@@ -2353,6 +2395,9 @@ void turn_on_station(unsigned char sid, ulong duration) {
 					pd.lastrun.duration = curr_time - q->st;
 					pd.lastrun.endtime = curr_time;
 					write_log(LOGDATA_STATION, curr_time); // LOG_TODO
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+					irrig_ext_station_off((unsigned char)flow_sid, pd.lastrun.duration, flow_last_volume);
+#endif
 					if (flow_sid >= 0 && flow_sid < MAX_NUM_STATIONS) {
 						station_log_written_on_handoff[flow_sid] = true;
 					}
@@ -2586,12 +2631,13 @@ void turn_off_station(unsigned char sid, time_os_t curr_time, unsigned char shif
 			else flow_last_gpm = (float) 60000 / (float)((flow_stop-flow_begin) / (flow_gallons - 1));
 		}// RAH calculate GPM, 1 pulse per gallon
 		else {flow_last_gpm = flow_short_run_rate();}  // fewer than two pulses after the 90 s window: use the whole run
+		flow_last_volume = (float)flow_run_pulses * os.get_flow_volume_per_pulse();
 		update_station_flow_average(sid, flow_last_gpm, os.get_flow_volume_per_pulse());
 		flow_sid = -1;
 			flow_alert_check_sid = -1;
 			flow_alert_check_time = 0;
 	}
-	else flow_last_gpm = 0; // RAH if not flow zone then record 0 gpm
+	else { flow_last_gpm = 0; flow_last_volume = 0; } // RAH if not flow zone then record 0 gpm
 
 	// check if the current time is past the scheduled start time,
 	// because we may be turning off a station that hasn't started yet
@@ -2621,6 +2667,9 @@ void turn_off_station(unsigned char sid, time_os_t curr_time, unsigned char shif
 
 			// log station run
 			write_log(LOGDATA_STATION, curr_time); // LOG_TODO
+#if defined(OS_ENABLE_IRRIGATION_EXT)
+			irrig_ext_station_off(sid, pd.lastrun.duration, flow_last_volume);
+#endif
 			notif.add(NOTIFY_STATION_OFF, sid, pd.lastrun.duration);
 			if (sid < MAX_NUM_STATIONS && !flow_alert_sent[sid]) {
 				notif.add(NOTIFY_FLOW_ALERT, sid, pd.lastrun.duration);
@@ -3460,6 +3509,13 @@ void write_log(unsigned char type, time_os_t curr_time) {
 		dtostrf(flow_last_gpm,5,2,tmp_buffer+strlen(tmp_buffer));
 		#else
 		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE, "%5.2f", flow_last_gpm);
+		#endif
+		// metered volume of this run (flow units), 6th field of a station record
+		strcat_P(tmp_buffer, PSTR(","));
+		#if defined(ARDUINO)
+		dtostrf(flow_last_volume,0,2,tmp_buffer+strlen(tmp_buffer));
+		#else
+		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE-strlen(tmp_buffer), "%.2f", flow_last_volume);
 		#endif
 	}
 	strcat_P(tmp_buffer, PSTR("]\r\n"));

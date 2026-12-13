@@ -114,6 +114,8 @@ typedef unsigned long ulong;
 #define ZIGBEE_LOGICAL_FILENAME "zigbee_logical_devices.json" // persisted ZigBee logical device registry
 #define APP_CONFIG_FILENAME   "appcfg.json"  // universal app/UI key-value config store (JSON object)
 #define FLOWCNT_FILENAME      "flowcnt.dat"  // flow pulse counter saved across a software reboot
+#define IRRIG_CONFIG_FILENAME "irrig.json"   // water balance / leak detection / crop steering configuration
+#define IRRIG_STATE_FILENAME  "irrigst.dat"  // water balance state (depletion per zone)
 #else
 #define IOPTS_FILENAME        "/iopts.dat"   // integer options data file
 #define SOPTS_FILENAME        "/sopts.dat"   // string options data file
@@ -127,6 +129,8 @@ typedef unsigned long ulong;
 #define ZIGBEE_LOGICAL_FILENAME "/zigbee_logical_devices.json" // persisted ZigBee logical device registry
 #define APP_CONFIG_FILENAME   "/appcfg.json"  // universal app/UI key-value config store (JSON object)
 #define FLOWCNT_FILENAME      "/flowcnt.dat"  // flow pulse counter saved across a software reboot
+#define IRRIG_CONFIG_FILENAME "/irrig.json"   // water balance / leak detection / crop steering configuration
+#define IRRIG_STATE_FILENAME  "/irrigst.dat"  // water balance state (depletion per zone)
 #endif
 
 /** EN 18031-1 (RED 2014/53/EU Art. 3.3 d) compliance measures.
@@ -282,6 +286,14 @@ enum {
 
 #define LED_FAST_BLINK 100
 #define LED_SLOW_BLINK 500
+
+/** Irrigation extensions (irrigation_ext.cpp): water balance per zone, leak
+ *  detection with thresholds and crop steering. Not built for the ESP8266
+ *  (heap and flash are too tight there); -D DISABLE_IRRIGATION_EXT removes
+ *  them from any build. Without configuration they do nothing. */
+#if (defined(ESP32) || defined(OSPI) || (defined(DEMO) && !defined(ARDUINO))) && !defined(DISABLE_IRRIGATION_EXT)
+#define OS_ENABLE_IRRIGATION_EXT
+#endif
 
 /** Storage / zone expander defines */
 #if defined(ARDUINO)

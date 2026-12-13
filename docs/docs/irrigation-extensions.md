@@ -1,0 +1,150 @@
+# Water balance, leak detection, flow statistics and crop steering
+
+Firmware 2.4.0(231) and later, **ESP32 (OpenSprinkler Pro) and OSPi/Linux**. Not available on the ESP8266 (OS 3.x), except for the water volume in the station log.
+
+All functions are **off until they are configured**. An update keeps programs, options and logs; without configuration the controller behaves exactly as before. The configuration is stored in `irrig.json`, the water balance state in `irrigst.dat`.
+
+The app has no pages for these functions yet. Until then they are set up with the API calls below (`pw` = MD5 hash of the device password, `json` = URL-encoded JSON object). Every call answers with the configuration and the current state of its section.
+
+## 1. Water volume and flow per station (`/jl`, `/fs`)
+
+Needs a flow sensor on SN1 (option "Sensor 1 type" = flow).
+
+Station records in the log (`/jl`) get a sixth field with the metered volume of the run:
+
+```
+[program, station, duration, end time, flow rate, volume]
+[3,5,600,1765000000, 4.25,42.00]
+```
+
+- `flow rate`: pulses per minute, as before (multiply by the volume per pulse).
+- `volume`: pulses of the whole run multiplied by the volume per pulse, in the flow unit configured on the controller (litres or gallons). The pipe-fill phase is included. Records written by older firmware have five fields.
+- When several stations run at the same time the meter cannot tell them apart; the volume is booked on the station that was switched on last, the others get `0.00`.
+- MQTT: the `station/<n>` message for "off" additionally carries `"volume"`.
+
+Totals per station and period:
+
+`GET /fs?pw=...&hist=30` (the past 30 days) or `GET /fs?pw=...&start=<epoch>&end=<epoch>` (whole days), optional `&sid=<station>`.
+
+```json
+{"start":1762387200,"end":1765065599,"fpr":100,
+ "stations":[{"sid":0,"n":12,"dur":7200,"vol":504.00,"avg":4.20,"est":0}],
+ "total":{"n":12,"dur":7200,"vol":504.00}}
+```
+
+| Field | Meaning |
+|---|---|
+| `n` | number of runs |
+| `dur` | run time in seconds |
+| `vol` | water volume in the flow unit |
+| `avg` | mean flow, volume per minute |
+| `est` | runs without a volume field (older firmware); their volume is estimated from flow rate × run time |
+| `fpr` | flow pulse rate × 100, as in `/jo` |
+
+## 2. Leak detection (`/lk`)
+
+Needs a flow sensor on SN1. The firmware already had three checks, which stay as they are: flow alert per station (`/cs` set point), "no flow" 10 s after a valve opened, and "pipe burst" when a single pulse arrives 10 s after the last valve closed. New are thresholds, delays and actions:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `en` | 0 | 1 = leak detection on |
+| `ithr` | 0 | idle threshold: tolerated flow (volume per minute) while all valves are closed; 0 = off. When set, it replaces the old one-pulse "pipe burst" check. |
+| `idly` | 120 | seconds to wait after the last valve closed (pipes drain, pressure settles) |
+| `iwin` | 300 | measuring window in seconds; the mean flow over the window is compared with `ithr` |
+| `hi` | 0 | allowed excess over the learned station flow in percent; 0 = off |
+| `lo` | 0 | allowed shortfall below the learned station flow in percent; 0 = off |
+| `ddly` | 180 | seconds to ignore the flow after a valve opened or closed (the value right after opening is useless) |
+| `hold` | 30 | the deviation must persist this many seconds |
+| `act` | 0 | action bits: 1 = close the running zone(s) on a deviation, 2 = stop all stations (master valves close with them), 4 = lockout: no program starts until the alarm is cleared |
+
+Example: `GET /lk?pw=...&json={"en":1,"ithr":0.5,"hi":30,"lo":60,"act":5}`
+
+The learned station flow is the value the controller already keeps per station (`favg` in `/jn`, mean of the last runs). A station without a learned value is not checked; with several open stations the learned values are added up. A run that ended with an alarm is not learned.
+
+Notifications use the existing channels and the existing event switches (MQTT, e-mail, IFTTT, app notifications):
+
+- idle leak: event "pipe burst" (`NOTIFY_PIPE_BURST`), MQTT topic `alert/pipe_burst` with `{"flow_pulses":n,"flow_rate":x.xx}`
+- deviation: event "flow alert" (`NOTIFY_FLOW_ALERT`), MQTT topic `station/<n>/alert/flow` with `{"flow_rate":x.xx,"learned":y.yy,"deviation":"high"|"low"}`
+
+State (`st`): `alarm` (0 none, 1 idle, 2 too high, 3 too low), `lock`, `sid`, `t`, `rate`, `idle` (flow of the last idle window), `exp`/`cur` (expected and measured flow now), `flow` (1 = flow sensor configured). `GET /lk?pw=...&clr=1` clears alarm and lockout. The lockout is kept in RAM; a restart clears it.
+
+## 3. Water balance per zone (`/wb`)
+
+Daily soil water balance after FAO-56: the root zone depletion `Dr` (mm) of every configured zone grows by `ET0 × Kc` and shrinks by effective rain and irrigation. When a program with **weather adjustment enabled** starts, a managed zone runs just long enough to refill the depletion, or is skipped while the depletion is below the allowed value. For these zones the balance replaces the percentage scaling (weather and sensor adjustment), so rain and ET are not counted twice; a watering restriction still applies. Programs without weather adjustment, manual runs and run-once programs are not changed.
+
+Global keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `en` | 0 | 1 = water balance on |
+| `et0` | 0 | sensor number that delivers ET0 in mm/day (e.g. sensor type 109 "weather service ETO") |
+| `rain` | 0 | sensor number that delivers the rain of the day (e.g. type 106, mm); the highest value of the day counts |
+| `temp` | 0 | air temperature sensor for the fallback: without ET0 sensor the day's minimum and maximum give ET0 after Hargreaves-Samani (needs the device location) |
+| `et0d` | 0 | ET0 in mm/day to use when no source delivers; 0 = no ET that day |
+| `reff` | 80 | effective share of the rain in percent |
+| `zones` | [] | list of managed zones |
+
+Per zone:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sid` | – | station index (0-based) |
+| `kc` | 1.0 | crop coefficient (lawn about 0.8) |
+| `pr` | 0 | precipitation rate of the zone in mm/h. Without it the zone is not changed. |
+| `area` | 0 | irrigated area in m². With area and flow sensor the irrigation depth is metered volume (litres) / area instead of run time × `pr`. |
+| `fc`, `wp` | 30, 12 | field capacity and wilting point in % VWC |
+| `root` | 200 | root depth in mm; TAW = (fc − wp)/100 × root |
+| `mad` | 50 | allowed depletion in percent of TAW; below it the run is skipped |
+| `eff` | 80 | application efficiency in percent |
+| `max` | 100 | run time limit in percent of the programmed time (0 = no limit) |
+| `sn` | 0 | soil moisture sensor number (VWC in %, e.g. Truebner SMT100) |
+| `sw` | 100 | weight of the sensor in percent: depletion = model × (1 − sw) + (fc − VWC)/100 × root × sw. Readings older than 6 h are ignored. |
+
+Example (lawn, SMT100 as sensor 3, ET0 from sensor 10, rain from sensor 11):
+
+```
+GET /wb?pw=...&json={"en":1,"et0":10,"rain":11,"zones":[{"sid":0,"kc":0.8,"pr":15,"fc":30,"wp":12,"root":150,"sn":3}]}
+```
+
+The day is closed at local midnight. State per zone: `d` depletion now, `dm` modelled depletion, `taw`, `raw` (threshold), `sok` (sensor used), `rt` (run time in seconds that would refill now), `lmm`/`lt` (last irrigation). Global state `st`: `et0`, `rain`, `src` of the last step (0 none, 1 sensor, 2 Hargreaves, 3 manual, 4 default), `cet0`/`crain` collected today.
+
+Other parameters: `&et0=4.2&rain=0` feeds today's values by hand (for one day, overrides the sensors), `&sid=0&d=12.5` sets the depletion of a zone, `&step=1` closes the day immediately (test).
+
+## 4. Crop steering (`/cg`)
+
+Irrigation by substrate water content (VWC) in phases, for greenhouse and container crops. Per zone and day:
+
+- **Dryback** (outside the window): no irrigation.
+- **P1 saturation** (from `p1`): shots until `vt` is reached, at the latest until `p2`.
+- **P2 maintenance** (until `p3`): a shot whenever the VWC falls below `vm`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `en` | 0 | 1 = crop steering on (global) |
+| `sid` | – | station index (0-based) |
+| `sn` | 0 | VWC sensor number (%) |
+| `ec` | 0 | EC sensor number, 0 = none |
+| `p1`, `p2`, `p3` | 480, 660, 960 | minutes after midnight: start of P1, latest start of P2, end of the window. The window must not cross midnight. |
+| `vt`, `vm` | 45, 40 | target VWC and maintenance threshold in % |
+| `shot` | 30 | shot size in seconds |
+| `gap` | 900 | pause after a shot in seconds |
+| `max` | 20 | at most this many shots per day (0 = no limit) |
+| `ecm` | 0 | EC limit; at or above it the shot is enlarged and the substrate is held at `vt` (flush). 0 = EC not used |
+| `ecb` | 25 | shot enlargement in percent while the EC is too high |
+| `stale` | 1800 | readings older than this many seconds are not used |
+
+Example: `GET /cg?pw=...&json={"en":1,"zones":[{"sid":2,"sn":5,"p1":480,"p2":660,"p3":960,"vt":45,"vm":40,"shot":30,"gap":900}]}`
+
+Without a valid VWC reading no shot is given. No shots while the controller is disabled, paused or locked out by a leak alarm. Shots appear in the log with program number 253 (the same number sensor monitors use). Do not put a steered zone into a program as well. State per zone: `ph` (0 dryback, 1 P1, 2 P2), `n` shots today, `vwc`, `peak`, `db` (dryback so far in % VWC), `next`. Counters live in RAM; after a restart the day starts again with zero shots.
+
+## 5. Matter (`/jm`, Matter firmware variant only)
+
+The Matter variant already exposed every station as Water Valve, programs as On/Off Plug-in Unit and soil moisture sensors as Humidity Sensor. New options, set with `GET /jm?pw=...&stn=0|1&flow=0|1&irr=0|1` and active after a restart:
+
+| Option | Meaning |
+|---|---|
+| `stn=1` | stations as On/Off Plug-in Unit instead of Water Valve, for controllers that do not show the Water Valve device type |
+| `flow=1` | additional Flow Sensor endpoint (Flow Measurement in 0.1 m³/h, computed from the flow sensor; assumes the flow unit is litres) |
+| `irr=1` | additional endpoint with the Matter 1.5 device type Irrigation System (0x0040); Water Valve and Flow Sensor endpoints are attached to it as parts. Not together with `stn=1`. |
+
+The Matter 1.5 Soil Sensor device type is not offered yet: the esp-matter release in the current build libraries has no Soil Measurement cluster support. Each option needs one of the 15 dynamic endpoints.

@@ -157,6 +157,17 @@ open/exists/read, root directory size, `usedBytes()`); it blocks the loop for 1-
 | 56 | `fc` | `server_fyta_get_credentials` | `ESP8266 \|\| ESP32 \|\| OSPI` | Get / set FYTA API credentials |
 | 57 | `ul` | `server_ui_local` | `ESP32 \|\| OSPI` | On-device web UI (ui_local.cpp): status, `install=1[&url=]`, `remove=1[&ver=]`, `check=1` |
 
+### Irrigation extension endpoints (`OS_ENABLE_IRRIGATION_EXT`: ESP32 / OSPi, not ESP8266)
+
+| # | URL key | Handler function | Platform guard | Description |
+|---|---------|-----------------|----------------|-------------|
+| 58 | `wb` | `server_irrig_wb` | `OS_ENABLE_IRRIGATION_EXT` | Water balance per zone (FAO-56): get/set configuration (`json=`), state, `et0=`/`rain=`, `sid=`+`d=`, `step=1` |
+| 59 | `lk` | `server_irrig_leak` | `OS_ENABLE_IRRIGATION_EXT` | Leak detection: get/set thresholds and actions (`json=`), alarm state, `clr=1` |
+| 60 | `cg` | `server_irrig_crop` | `OS_ENABLE_IRRIGATION_EXT` | Crop steering (VWC/EC shots in phases): get/set configuration (`json=`), state |
+| 61 | `fs` | `server_flow_stats` | `OS_ENABLE_IRRIGATION_EXT` | Flow statistics per station and period (`hist=` or `start=`/`end=`, optional `sid=`) |
+
+`OS_ENABLE_IRRIGATION_EXT` is defined in `defines.h` for ESP32 and OSPi builds; `-D DISABLE_IRRIGATION_EXT` removes the endpoints and `irrigation_ext.cpp` from a build. The decision logic lives in `irrigation_logic.cpp` and is covered by `tests/test_irrigation_logic.cpp` (`make test`).
+
 ---
 
 ## Non-URL-key routes (registered separately, not in `_url_keys[]`)
