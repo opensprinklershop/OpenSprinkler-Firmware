@@ -1244,11 +1244,21 @@ static void sensor_flush_pending() {
   sensor_save();
 }
 
+// Set while a routine (unattended) save runs: such a save may trim the inactive
+// log rings but must not drop the current ones (see ensureConfigSpace()).
+static bool s_routine_save = false;
+
+void sensor_save_routine() {
+  s_routine_save = true;
+  sensor_save();
+  s_routine_save = false;
+}
+
 void sensor_save() {
   if (!apiInit) return;
   // DEBUG_PRINTLN(F("sensor_save (json)"));
 
-  ensureConfigSpace();  // config takes priority over old logs on a full FS (#293)
+  ensureConfigSpace(!s_routine_save);  // config takes priority over old logs on a full FS (#293)
 
   const char *tmpfile = SENSOR_FILENAME_JSON ".tmp";
   const char *bakfile = SENSOR_FILENAME_JSON ".bak";
@@ -2022,7 +2032,7 @@ void read_all_sensors(boolean online) {
     LOOP_PROF_MARK(LPS_SENS_LOGS);
     check_monitors();
     if (time - last_save_time > 3600)  // 1h
-      sensor_save();
+      sensor_save_routine();  // unattended: keep the current log rings
     LOOP_PROF_MARK(LPS_SENS_MON);
   }
 
@@ -2075,7 +2085,7 @@ void read_all_sensors(boolean online) {
             // restore our position - otherwise everything below this point
             // dereferences a null pointer.
             SensorBase *reading = current_sensor;
-            sensor_save();
+            sensor_save_routine();
             current_sensor = reading;
             flow_count_persist(); // counter checkpoint matching the new baseline
           }
@@ -2948,7 +2958,7 @@ bool checkDiskFree() {
 // current (active) ring alone still fills the partition, a last-resort pass also
 // drops current rings (least-valuable first) so a full-device restore can still
 // create its sensors instead of failing with "not enough space".
-void ensureConfigSpace() {
+void ensureConfigSpace(bool drop_current) {
   if (diskFree(CONFIG_HEADROOM) >= CONFIG_HEADROOM) return;
   const uint8_t order[] = { LOG_MONTH, LOG_WEEK, LOG_STD };
   for (uint8_t i = 0; i < 3 && diskFree(CONFIG_HEADROOM) < CONFIG_HEADROOM; i++) {
@@ -2968,7 +2978,11 @@ void ensureConfigSpace() {
   // the current ring too. Order preserves the most valuable data longest: the
   // high-resolution std log (regenerates fastest) goes first, the long-term
   // monthly aggregate last.
-  if (diskFree(CONFIG_HEADROOM) < CONFIG_HEADROOM) {
+  // Not for routine saves (hourly sensor_save, per-read flow meter save): on a
+  // full ESP8266 filesystem they wiped the current std log every hour, so the
+  // charts never showed more than ~1 h. The atomic save keeps the old config
+  // file if the temp file cannot be written, so skipping this is safe.
+  if (drop_current && diskFree(CONFIG_HEADROOM) < CONFIG_HEADROOM) {
     const uint8_t last_order[] = { LOG_STD, LOG_WEEK, LOG_MONTH };
     for (uint8_t i = 0; i < 3 && diskFree(CONFIG_HEADROOM) < CONFIG_HEADROOM; i++) {
       const char *fn = getlogfile(last_order[i]);
