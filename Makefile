@@ -6,7 +6,7 @@ LD=$(CXX)
 LIBS=pthread mosquitto ssl crypto i2c gpiod
 LDFLAGS=$(addprefix -l,$(LIBS))
 BINARY=OpenSprinkler
-SOURCES=main.cpp psram_utils.cpp osinfluxdb.cpp sensor_fyta.cpp sensor_gardena.cpp sensor_remote_json.cpp OpenSprinkler.cpp notifier.cpp program.cpp opensprinkler_server.cpp utils.cpp weather.cpp gpio.cpp mqtt.cpp smtp.c RCSwitch.cpp $(wildcard external/TinyWebsockets/tiny_websockets_lib/src/*.cpp) $(wildcard external/OpenThings-Framework-Firmware-Library/*.cpp)
+SOURCES=main.cpp psram_utils.cpp osinfluxdb.cpp sensor_fyta.cpp sensor_gardena.cpp sensor_remote_json.cpp OpenSprinkler.cpp notifier.cpp irrigation_logic.cpp irrigation_ext.cpp program.cpp opensprinkler_server.cpp utils.cpp weather.cpp gpio.cpp mqtt.cpp smtp.c RCSwitch.cpp $(wildcard external/TinyWebsockets/tiny_websockets_lib/src/*.cpp) $(wildcard external/OpenThings-Framework-Firmware-Library/*.cpp)
 HEADERS=$(wildcard *.h) $(wildcard *.hpp)
 OBJECTS=$(addsuffix .o,$(basename $(SOURCES)))
 
@@ -18,6 +18,13 @@ all: $(BINARY)
 
 $(BINARY): $(OBJECTS)
 	$(CXX) -o $(BINARY) $(OBJECTS) $(LDFLAGS)
+
+# host tests of the platform independent irrigation logic (ET0, water balance,
+# leak decision, crop steering); needs only a C++ compiler
+.PHONY: test
+test:
+	$(CXX) -std=gnu++14 -Wall -I. -o tests/test_irrigation_logic tests/test_irrigation_logic.cpp irrigation_logic.cpp -lm
+	./tests/test_irrigation_logic
 
 .PHONY: clean
 clean:

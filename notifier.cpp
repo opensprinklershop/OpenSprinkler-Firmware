@@ -41,6 +41,7 @@ extern OpenSprinkler os;
 extern ProgramData pd;
 // ether_buffer and tmp_buffer declared in sensors.h
 extern float flow_last_gpm;
+extern float flow_last_volume;
 
 extern const char *user_agent_string;
 
@@ -171,7 +172,10 @@ void notif_render_text(uint32_t type, uint32_t lval, float fval, uint8_t bval, c
 			break;
 		case NOTIFY_FLOW_ALERT:
 			os.get_station_name(lval, nbuf);
-			snprintf_P(out, outlen, PSTR("FLOW ALERT on station %s"), nbuf);
+			if (bval >= 2) // leak detection: flow deviates from the learned station flow
+				snprintf_P(out, outlen, PSTR("Flow too %s on station %s (%d.%02d)"), bval == 2 ? "high" : "low", nbuf, (int)fval, ((int)(fval*100))%100);
+			else
+				snprintf_P(out, outlen, PSTR("FLOW ALERT on station %s"), nbuf);
 			break;
 		case NOTIFY_CURR_ALERT:
 			if (bval == CURR_ALERT_TYPE_UNDER) {
@@ -189,7 +193,10 @@ void notif_render_text(uint32_t type, uint32_t lval, float fval, uint8_t bval, c
 			snprintf_P(out, outlen, PSTR("No flow detected on station %s"), nbuf);
 			break;
 		case NOTIFY_PIPE_BURST:
-			snprintf_P(out, outlen, PSTR("Pipe burst warning (%lu pulses)"), (unsigned long)lval);
+			if (bval == 1) // leak detection: flow above the idle threshold
+				snprintf_P(out, outlen, PSTR("Leak warning: flow %d.%02d per minute with all valves closed"), (int)fval, ((int)(fval*100))%100);
+			else
+				snprintf_P(out, outlen, PSTR("Pipe burst warning (%lu pulses)"), (unsigned long)lval);
 			break;
 		case NOTIFY_MONTHLY_REPORT: {
 			int v = (int)fval;
@@ -794,6 +801,8 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"flow\":%d.%02d"), (int)gpm, (int)(gpm*100)%100);
 						#else
 						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"flow\":%.2f"), gpm);
+						// metered volume of the run (flow units)
+						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"volume\":%.2f"), flow_last_volume);
 						#endif
 					}
 				}
@@ -823,6 +832,25 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 		}
 
 		case NOTIFY_FLOW_ALERT:{
+			if (bval >= 2) {
+				// Leak detection (irrigation_ext.cpp): the flow deviates from the learned
+				// station flow. fval = measured flow (volume/min), bval 2 = too high, 3 = too low.
+				char sname[STATION_NAME_SIZE];
+				os.get_station_name(lval, sname);
+				float learned = os.get_flow_avg_value(lval) / 100.0f;
+				if (os.mqtt.enabled()) {
+					snprintf_P(topic, PUSH_TOPIC_LEN, PSTR("station/%d/alert/flow"), lval);
+					snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"flow_rate\":%d.%02d,\"learned\":%d.%02d,\"deviation\":\"%s\"}"),
+						(int)fval, ((int)(fval*100))%100, (int)learned, ((int)(learned*100))%100, bval == 2 ? "high" : "low");
+				}
+				if (ifttt_enabled || email_enabled) {
+					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+						PSTR("Flow too %s: station [%s] takes %d.%02d per minute, learned value is %d.%02d"),
+						bval == 2 ? "high" : "low", sname, (int)fval, ((int)(fval*100))%100, (int)learned, ((int)(learned*100))%100);
+					if(email_enabled) { email_message.subject += PSTR("- FLOW ALERT"); }
+				}
+				break;
+			}
 			//First determine if a Flow Alert should be sent based on flow amount and setpoint
 
 			//Added variable to track flow alert status
@@ -1301,6 +1329,19 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 
 		case NOTIFY_PIPE_BURST:
 			{
+				if (bval == 1) {
+					// Leak detection (irrigation_ext.cpp): flow above the idle threshold, fval = volume/min
+					if (os.mqtt.enabled()) {
+						strcpy_P(topic, PSTR("alert/pipe_burst"));
+						snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"flow_pulses\":%lu,\"flow_rate\":%d.%02d}"), (ulong)lval, (int)fval, ((int)(fval*100))%100);
+					}
+					if (ifttt_enabled || email_enabled) {
+						snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+							PSTR("Leak warning: flow of %d.%02d per minute while all stations are closed"), (int)fval, ((int)(fval*100))%100);
+						if(email_enabled) { email_message.subject += PSTR("- LEAK ALERT"); }
+					}
+					break;
+				}
 				if (os.mqtt.enabled()) {
 					strcpy_P(topic, PSTR("alert/pipe_burst"));
 					snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"flow_pulses\":%lu}"), (ulong)lval);
