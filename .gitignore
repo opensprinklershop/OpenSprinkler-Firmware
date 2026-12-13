@@ -35,3 +35,5 @@ docs
 cookies.txt
 esp_secure_cert_data/
 *.log
+tests/test_irrigation_logic
+tests/test_irrigation_logic.exe
