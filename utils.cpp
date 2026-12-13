@@ -911,8 +911,10 @@ void peel_http_header(char* buffer) { // remove the HTTP header
 }
 
 void strReplace(char *str, char c, char r) {
-	for(unsigned char i=0;i<strlen(str);i++) {
-		if(str[i]==c) str[i]=r;
+	// pointer walk: the former 8-bit index never terminated on strings of 256+ characters
+	if(!str) return;
+	for(; *str; str++) {
+		if(*str==c) *str=r;
 	}
 }
 
