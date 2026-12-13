@@ -75,6 +75,15 @@ size_t loop_prof_fsbench(char *buf, size_t len);
 #define LOOP_PROF_END()       loop_prof_end()
 #define LOOP_PROF_SENSOR(n, t, ph, ms) loop_prof_sensor((n), (t), (ph), (ms))
 #define LOOP_PROF_HTTP(p, ms, c) loop_prof_http((p), (ms), (c))
+#elif defined(ESP8266) && defined(LOOP_TRACE8266)
+// Temporary bench diagnostic (not for release): remembers the last section
+// reached; a Ticker prints it every 2 s, also while do_loop() is stuck in yield().
+void loop_trace8266_mark(uint8_t sec);
+#define LOOP_PROF_BEGIN()     loop_trace8266_mark(LPS_OUTSIDE)
+#define LOOP_PROF_MARK(s)     loop_trace8266_mark(s)
+#define LOOP_PROF_END()       loop_trace8266_mark(LPS_TAIL)
+#define LOOP_PROF_SENSOR(n, t, ph, ms)
+#define LOOP_PROF_HTTP(p, ms, c)
 #else
 #define LOOP_PROF_BEGIN()
 #define LOOP_PROF_MARK(s)

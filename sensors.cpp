@@ -1458,6 +1458,21 @@ bool sensorlog_add(uint8_t log, SensorLog_t *sensorlog) {
   return true;
 }
 
+/** Appends n records with one space check and one file write (calc_sensorlogs). */
+static bool sensorlog_add_n(uint8_t log, SensorLog_t *recs, int n) {
+  if (n <= 0) return true;
+#if defined(ESP8266) || defined(ESP32)
+  if (!checkDiskFree()) return false;
+#endif
+  checkLogSwitch(log);
+#if defined(ESP8266) || defined(ESP32) || defined(OSPI)
+  ensureLogSpace(log);
+#endif
+  file_append_block(getlogfile(log), recs, SENSORLOG_STORE_SIZE * n);
+  checkLogSwitchAfterWrite(log);
+  return true;
+}
+
 bool sensorlog_add(uint8_t log, SensorBase *sensor, ulong time) {
   if (sensor->flags.data_ok && time > 1000) {
     sensor->last = time;
@@ -1516,6 +1531,8 @@ ulong sensorlog_size(uint8_t log) {
   return size;
 }
 
+void calc_sensorlogs_reset();
+
 void sensorlog_clear_all() { sensorlog_clear(true, true, true); }
 
 void sensorlog_clear(bool std, bool week, bool month) {
@@ -1538,6 +1555,7 @@ void sensorlog_clear(bool std, bool week, bool month) {
     remove_file(SENSORLOG_FILENAME_MONTH2);
     logFileSwitch[LOG_MONTH] = 1;
   }
+  calc_sensorlogs_reset();  // re-derive the week/month cursors from the logs
 }
 
 ulong sensorlog_clear_sensor(uint sensorNr, uint8_t log, bool use_under,
@@ -1694,168 +1712,218 @@ void dtostrf(double value, int min_width, int precision, char *txt) {
 #define CALCRANGE_MONTH 172800
 static ulong next_week_calc = 0;
 static ulong next_month_calc = 0;
+// Time budget per calc_sensorlogs() call. The function runs once per second
+// from read_all_sensors() inside do_loop(); catching up a long backlog in one
+// go blocked the loop (and the HTTP server) for seconds up to minutes on the
+// ESP8266, right after the boot-time weather check (2.4.0(230), Ethernet case).
+#define CALC_SENSORLOGS_BUDGET_MS 50
+#define CALC_SENSORLOGS_PAUSE_S   2   // seconds between two catch-up steps
+
+// Progress of one aggregation (std -> week or week -> month), kept in RAM:
+//  cursor   start (UTC, block-aligned) of the next block still to compute, 0 = derive from the logs
+//  idx      read position in the source log (first entry not yet consumed)
+//  src_size source log size when idx was taken; a smaller size means the log
+//           files were rotated and idx no longer points to the same entry
+// Every single-entry access costs several LittleFS opens (~100 ms on the
+// ESP8266), so the binary search is only done once and empty ranges are skipped.
+struct CalcState {
+  time_t cursor;
+  ulong idx;
+  ulong src_size;
+  bool idx_valid;
+};
+static CalcState calc_week = {0, 0, 0, false};
+static CalcState calc_month = {0, 0, 0, false};
+
+void calc_sensorlogs_reset() {
+  calc_week = {0, 0, 0, false};
+  calc_month = {0, 0, 0, false};
+  next_week_calc = 0;
+  next_month_calc = 0;
+}
+
+struct CalcAcc {
+  uint nr;
+  double data;
+  double last_water;
+  uint32_t n;
+  bool water_meter;
+  bool water_absolute;
+  bool have_water;
+};
+
+/** Block-aligned start of the first block of <dst> still to compute from <src>. */
+static time_t calc_first_block(uint8_t src, uint8_t dst, time_t range) {
+  SensorLog_t e;
+  time_t last_day;
+  ulong size = sensorlog_size(dst);
+  if (size == 0) {
+    sensorlog_load(src, 0, &e);
+    last_day = e.time;
+  } else {
+    sensorlog_load(dst, size - 1, &e);  // last record
+    last_day = e.time + range;          // skip last range
+  }
+  return (last_day / range) * range;
+}
+
+/** Aggregates [fromdate, todate) of <src> into one record per sensor in <dst>,
+ *  reading <src> sequentially from st.idx (single pass for all sensors).
+ *  Returns the time of the first entry at or after todate, 0 at the end of the log. */
+static time_t calc_block(uint8_t src, uint8_t dst, time_t fromdate, time_t todate, bool week,
+                         CalcState &st, SensorLog_t *buf, CalcAcc *acc, int nacc) {
+  for (int a = 0; a < nacc; a++) {
+    acc[a].data = 0;
+    acc[a].last_water = 0;
+    acc[a].n = 0;
+    acc[a].have_water = false;
+  }
+  time_t next_time = 0;
+  bool done = false;
+  while (!done) {
+    int sn = sensorlog_load2(src, st.idx, BLOCKSIZE, buf);
+    if (sn <= 0) break;
+#if defined(ARDUINO)
+    yield();  // each LittleFS read takes tens of ms on the ESP8266: keep the watchdog/stack served
+#endif
+    for (int i = 0; i < sn; i++) {
+      if ((time_t)buf[i].time >= todate) {
+        next_time = buf[i].time;
+        done = true;
+        break;
+      }
+      st.idx++;
+      if ((time_t)buf[i].time < fromdate) continue;  // binary search may land before fromdate
+      for (int a = 0; a < nacc; a++) {
+        if (acc[a].nr != buf[i].nr) continue;
+        if (week && acc[a].water_absolute) {
+          if (!acc[a].have_water) {
+            acc[a].last_water = buf[i].data;
+            acc[a].have_water = true;
+            break;
+          }
+          double delta = buf[i].data - acc[a].last_water;
+          acc[a].last_water = buf[i].data;
+          if (delta < 0) break;
+          acc[a].data += delta;
+        } else {
+          acc[a].data += buf[i].data;
+        }
+        acc[a].n++;
+        break;
+      }
+    }
+  }
+  // results go into buf (the source entries are consumed), written in one append
+  int nrec = 0;
+  for (int a = 0; a < nacc && nrec < BLOCKSIZE; a++) {
+    if (acc[a].n == 0) continue;
+    SensorLog_t &rec = buf[nrec++];
+    rec.nr = acc[a].nr;
+    rec.time = fromdate;
+    rec.data = acc[a].water_meter ? acc[a].data : acc[a].data / (double)acc[a].n;
+    rec.native_data = 0;
+    if (nrec == BLOCKSIZE) {
+      sensorlog_add_n(dst, buf, nrec);
+      nrec = 0;
+    }
+  }
+  sensorlog_add_n(dst, buf, nrec);
+  return next_time;
+}
+
+/** Computes due blocks of one aggregation within the budget.
+ *  <limit>: only blocks ending at or before limit (month waits for complete weeks).
+ *  Returns the number of computed blocks; *pending tells whether due blocks remain. */
+static int calc_range(uint8_t src, uint8_t dst, time_t range, bool week, CalcState &st, time_t now, time_t limit,
+                      uint32_t t0, SensorLog_t *buf, CalcAcc *acc, int nacc, bool *pending) {
+  int blocks = 0;
+  ulong src_size = sensorlog_size(src);
+  *pending = false;
+  if (src_size == 0) return 0;
+  if (!st.cursor || st.cursor > now) {
+    st.cursor = calc_first_block(src, dst, range);
+    st.idx_valid = false;
+  }
+  if (st.idx_valid && src_size < st.src_size) st.idx_valid = false;  // log files rotated
+  while (st.cursor + range < now && st.cursor + range <= limit) {
+    if (!st.idx_valid) {
+      st.idx = findLogPosition(src, st.cursor);
+      st.idx_valid = true;
+    }
+    time_t next_time = calc_block(src, dst, st.cursor, st.cursor + range, week, st, buf, acc, nacc);
+    st.src_size = src_size;
+    st.cursor += range;
+    // skip empty blocks: jump to the block of the next entry, or to the
+    // current block if the log has nothing newer (past blocks stay empty)
+    time_t next_block = next_time ? (next_time / range) * range : (now / range) * range;
+    if (next_block > st.cursor) st.cursor = next_block;
+    blocks++;
+    if (millis() - t0 >= CALC_SENSORLOGS_BUDGET_MS) break;
+  }
+  *pending = (st.cursor + range < now && st.cursor + range <= limit);
+  return blocks;
+}
 
 /**
 Calculate week+month Data
 We store only the average value of 6 hours utc
+Works off the backlog in steps of about CALC_SENSORLOGS_BUDGET_MS per call.
 **/
 void calc_sensorlogs() {
   if (sensorsMap.empty() || timeStatus() != timeSet) return;
 
-  ulong log_size = sensorlog_size(LOG_STD);
-  if (log_size == 0) return;
+  time_t now = os.now_tz();
+  if (now < (time_t)next_week_calc && now < (time_t)next_month_calc) return;
 
-  SensorLog_t *sensorlog = NULL;
+  int nacc = 0;
+  for (auto &kv : sensorsMap) {
+    if (kv.second->flags.enable && kv.second->flags.log) nacc++;
+  }
+  if (nacc == 0) return;
 
-  time_t time = os.now_tz();
-  time_t last_day = time;
-
-  if (time >= next_week_calc) {
-    // DEBUG_PRINTLN(F("calc_sensorlogs WEEK start"));
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM)
-    sensorlog = (SensorLog_t *)heap_caps_malloc(sizeof(SensorLog_t) * BLOCKSIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-#else
-    sensorlog = (SensorLog_t *)malloc(sizeof(SensorLog_t) * BLOCKSIZE);
-#endif
-    ulong size = sensorlog_size(LOG_WEEK);
-    if (size == 0) {
-      sensorlog_load(LOG_STD, 0, sensorlog);
-      last_day = sensorlog->time;
-    } else {
-      sensorlog_load(LOG_WEEK, size - 1, sensorlog);  // last record
-      last_day = sensorlog->time + CALCRANGE_WEEK;    // Skip last Range
-    }
-    time_t fromdate = (last_day / CALCRANGE_WEEK) * CALCRANGE_WEEK;
-    time_t todate = fromdate + CALCRANGE_WEEK;
-
-    // 4 blocks per day
-
-    while (todate < time) {
-      ulong startidx = findLogPosition(LOG_STD, fromdate);
-      for (auto &kv : sensorsMap) {
-        SensorBase *sensor = kv.second;
-        if (sensor->flags.enable && sensor->flags.log) {
-          ulong idx = startidx;
-          double data = 0;
-          double last_water_data = 0;
-          ulong n = 0;
-          uint8_t unitid = getSensorUnitId(sensor);
-          bool water_meter = sensor_unit_is_water_volume(unitid);
-          bool water_absolute = sensor_unit_is_water_absolute(unitid);
-          bool have_water_data = false;
-          bool done = false;
-          while (!done) {
-            int sn = sensorlog_load2(LOG_STD, idx, BLOCKSIZE, sensorlog);
-            if (sn <= 0) break;
-            for (int i = 0; i < sn; i++) {
-              idx++;
-              if (sensorlog[i].time >= todate) {
-                done = true;
-                break;
-              }
-              if (sensorlog[i].nr == sensor->nr) {
-                if (water_absolute) {
-                  if (!have_water_data) {
-                    last_water_data = sensorlog[i].data;
-                    have_water_data = true;
-                    continue;
-                  }
-                  double delta = sensorlog[i].data - last_water_data;
-                  last_water_data = sensorlog[i].data;
-                  if (delta < 0) continue;
-                  data += delta;
-                } else if (water_meter) {
-                  data += sensorlog[i].data;
-                } else {
-                  data += sensorlog[i].data;
-                }
-                n++;
-              }
-            }
-          }
-          if (n > 0) {
-            sensorlog->nr = sensor->nr;
-            sensorlog->time = fromdate;
-            sensorlog->data = water_meter ? data : data / (double)n;
-            sensorlog->native_data = 0;
-            sensorlog_add(LOG_WEEK, sensorlog);
-          }
-        }
-      }
-      fromdate += CALCRANGE_WEEK;
-      todate += CALCRANGE_WEEK;
-    }
-    next_week_calc = todate;
-    // DEBUG_PRINTLN(F("calc_sensorlogs WEEK end"));
+  SensorLog_t *buf = (SensorLog_t *)malloc(sizeof(SensorLog_t) * BLOCKSIZE);
+  CalcAcc *acc = (CalcAcc *)malloc(sizeof(CalcAcc) * nacc);
+  if (!buf || !acc) {
+    if (buf) free(buf);
+    if (acc) free(acc);
+    return;
+  }
+  int a = 0;
+  for (auto &kv : sensorsMap) {
+    SensorBase *sensor = kv.second;
+    if (!(sensor->flags.enable && sensor->flags.log)) continue;
+    uint8_t unitid = getSensorUnitId(sensor);
+    acc[a].nr = sensor->nr;
+    acc[a].water_meter = sensor_unit_is_water_volume(unitid);
+    acc[a].water_absolute = sensor_unit_is_water_absolute(unitid);
+    a++;
   }
 
-  if (time >= next_month_calc) {
-    log_size = sensorlog_size(LOG_WEEK);
-    if (log_size <= 0) {
-      if (sensorlog) free(sensorlog);
-      return;
-    }
-    if (!sensorlog)
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM)
-      sensorlog = (SensorLog_t *)heap_caps_malloc(sizeof(SensorLog_t) * BLOCKSIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-#else
-      sensorlog = (SensorLog_t *)malloc(sizeof(SensorLog_t) * BLOCKSIZE);
-#endif
+  uint32_t t0 = millis();
+  int nweek = 0, nmonth = 0;
+  bool pending;
 
-    // DEBUG_PRINTLN(F("calc_sensorlogs MONTH start"));
-    ulong size = sensorlog_size(LOG_MONTH);
-    if (size == 0) {
-      sensorlog_load(LOG_WEEK, 0, sensorlog);
-      last_day = sensorlog->time;
-    } else {
-      sensorlog_load(LOG_MONTH, size - 1, sensorlog);  // last record
-      last_day = sensorlog->time + CALCRANGE_MONTH;    // Skip last Range
-    }
-    time_t fromdate = (last_day / CALCRANGE_MONTH) * CALCRANGE_MONTH;
-    time_t todate = fromdate + CALCRANGE_MONTH;
-    // 4 blocks per day
-
-    while (todate < time) {
-      ulong startidx = findLogPosition(LOG_WEEK, fromdate);
-      for (auto &kv : sensorsMap) {
-        SensorBase *sensor = kv.second;
-        if (sensor->flags.enable && sensor->flags.log) {
-          ulong idx = startidx;
-          double data = 0;
-          ulong n = 0;
-          bool water_meter = sensor_unit_is_water_volume(getSensorUnitId(sensor));
-          bool done = false;
-          while (!done) {
-            int sn = sensorlog_load2(LOG_WEEK, idx, BLOCKSIZE, sensorlog);
-            if (sn <= 0) break;
-            for (int i = 0; i < sn; i++) {
-              idx++;
-              if (sensorlog[i].time >= todate) {
-                done = true;
-                break;
-              }
-              if (sensorlog[i].nr == sensor->nr) {
-                data += sensorlog[i].data;
-                n++;
-              }
-            }
-          }
-          if (n > 0) {
-            sensorlog->nr = sensor->nr;
-            sensorlog->time = fromdate;
-            sensorlog->data = water_meter ? data : data / (double)n;
-            sensorlog->native_data = 0;
-            sensorlog_add(LOG_MONTH, sensorlog);
-          }
-        }
-      }
-      fromdate += CALCRANGE_MONTH;
-      todate += CALCRANGE_MONTH;
-    }
-    next_month_calc = todate;
-    // DEBUG_PRINTLN(F("calc_sensorlogs MONTH end"));
+  if (now >= (time_t)next_week_calc) {
+    nweek = calc_range(LOG_STD, LOG_WEEK, CALCRANGE_WEEK, true, calc_week, now, now, t0, buf, acc, nacc, &pending);
+    // backlog left: continue after a pause, so catching up leaves the loop room
+    next_week_calc = pending ? now + CALC_SENSORLOGS_PAUSE_S : calc_week.cursor + CALCRANGE_WEEK;
   }
-  if (sensorlog) free(sensorlog);
+
+  if (now >= (time_t)next_month_calc && millis() - t0 < CALC_SENSORLOGS_BUDGET_MS) {
+    // only months whose week blocks are complete
+    nmonth = calc_range(LOG_WEEK, LOG_MONTH, CALCRANGE_MONTH, false, calc_month, now, calc_week.cursor, t0, buf, acc, nacc, &pending);
+    if (pending) next_month_calc = now + CALC_SENSORLOGS_PAUSE_S;
+    else if (calc_month.cursor) next_month_calc = calc_month.cursor + CALCRANGE_MONTH;
+  }
+
+#if defined(LOOP_TRACE8266)
+  if (nweek || nmonth)
+    Serial.printf("[LT] calc_sensorlogs week=%d month=%d ms=%lu wcur=%ld mcur=%ld\n", nweek, nmonth,
+      (unsigned long)(millis() - t0), (long)calc_week.cursor, (long)calc_month.cursor);
+#endif
+  free(acc);
+  free(buf);
 }
 
 void sensor_remote_http_callback(char *) {
@@ -2916,10 +2984,9 @@ ProgSensorAdjust *prog_adjust_by_idx(uint idx) {
 
 #if defined(ESP8266)
 ulong diskFree(ulong exact_below) {
-  (void)exact_below;
-  struct FSInfo fsinfo;
-  LittleFS.info(fsinfo);
-  return fsinfo.totalBytes - fsinfo.usedBytes;
+  // cached (utils.cpp): LittleFS.info() walks the whole filesystem (~150 ms),
+  // and sensorlog_add() asks twice per log entry
+  return (ulong)fs_free_bytes(exact_below);
 }
 #elif defined(ESP32)
 ulong diskFree(ulong exact_below) {

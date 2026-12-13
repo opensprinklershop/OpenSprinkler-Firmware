@@ -6,6 +6,27 @@
  */
 #include "loop_prof.h"
 
+#if defined(ESP8266) && defined(LOOP_TRACE8266)
+#include <Arduino.h>
+#include <Ticker.h>
+static volatile uint8_t s_lt_sec = 0;
+static volatile uint32_t s_lt_ms = 0;
+static Ticker s_lt_ticker;
+static bool s_lt_started = false;
+static void loop_trace8266_print() {
+	Serial.printf("[LT] sec=%u since=%lu ms heap=%u\n", (unsigned)s_lt_sec,
+		(unsigned long)(millis() - s_lt_ms), (unsigned)ESP.getFreeHeap());
+}
+void loop_trace8266_mark(uint8_t sec) {
+	s_lt_sec = sec;
+	s_lt_ms = millis();
+	if (!s_lt_started) {
+		s_lt_started = true;
+		s_lt_ticker.attach_ms(2000, loop_trace8266_print);
+	}
+}
+#endif
+
 #if defined(LOOP_PROF)
 
 #include <Arduino.h>
