@@ -51,6 +51,7 @@ static void emit_monthly_water_backup_json(T &bfill) {
 #include <esp_heap_caps.h>
 #endif
 #include "sensors.h"
+#include "rs485_address.h"
 #include "sensor_compat.h"
 #include "osinfluxdb.h"
 #include "ArduinoJson.hpp"
@@ -4573,8 +4574,14 @@ void server_sensor_config(OTF_PARAMS_DEF)
 
 /**
  * sa
- * Modus RS485 Sensor set address help function
- * {"nr":1,"id":1}
+ * Modbus RS485 sensor: set the address of a Truebner sensor (SMT100, TH100)
+ * Command: /sa?pw=xxx&nr=x&id=x[&from=x]
+ *
+ * nr: sensor number, id: new address (1..247)
+ * from: address the request is sent to. Omitted or 253: broadcast, every
+ *       Truebner sensor on the bus takes the new address, so only one sensor
+ *       may be connected. 1..247: current address of the sensor, only that
+ *       sensor changes (I2C-RS485 and USB-RS485 interfaces).
  */
 void server_set_sensor_address(OTF_PARAMS_DEF) {
 	if(!process_password(OTF_PARAMS)) return;
@@ -4589,7 +4596,15 @@ void server_set_sensor_address(OTF_PARAMS_DEF) {
 		handle_return(HTML_DATA_MISSING);
 	uint id = strtoul(tmp_buffer, NULL, 0); // Sensor modbus id
 
-	int ret = set_sensor_address(sensor_by_nr(nr), id);
+	uint from = RS485_ADDR_BROADCAST;
+	bool has_from = findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("from"), true);
+	if (has_from) from = strtoul(tmp_buffer, NULL, 0);
+	// checked before the sensor is looked up: with from=999 a client finds out
+	// whether the firmware knows the parameter, without touching the bus
+	if (!rs485_from_address_ok(from)) handle_return(HTML_DATA_OUTOFBOUND);
+	if (has_from && !rs485_new_address_ok(id)) handle_return(HTML_DATA_OUTOFBOUND);
+
+	int ret = set_sensor_address(sensor_by_nr(nr), id, from);
 	ret = ret == HTTP_RQT_SUCCESS?HTML_SUCCESS:HTML_DATA_MISSING;
 	handle_return(ret);
 }

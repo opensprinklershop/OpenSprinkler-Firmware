@@ -21,6 +21,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 #include "sensor_rs485_i2c.h"
+#include "rs485_address.h"
 #include "sensors.h"
 #include "OpenSprinkler.h"
 #include "opensprinkler_server.h"
@@ -489,13 +490,17 @@ int RS485I2CSensor::read(unsigned long time) {
 }
 
 int RS485I2CSensor::setAddress(uint8_t new_address) {
+  return setAddressFrom(RS485_ADDR_BROADCAST, new_address);
+}
+
+int RS485I2CSensor::setAddressFrom(uint8_t from_address, uint8_t new_address) {
   if (i2c_rs485_addr == 0) {
     sensor_rs485_i2c_init();
   }
   if (!(get_asb_detected_boards() & ASB_I2C_RS485)) 
     return HTTP_RQT_NOT_RECEIVED;
 
-  if (new_address == 0 || new_address > 247)
+  if (!rs485_new_address_ok(new_address) || !rs485_from_address_ok(from_address))
     return HTTP_RQT_CONNECT_ERR;
 
   // DEBUG_PRINTF(F("set_sensor_address_i2c_rs485: %d %s\n"), nr, name)
@@ -530,12 +535,8 @@ int RS485I2CSensor::setAddress(uint8_t new_address) {
 
   // DEBUG_PRINT(F("i2c_rs485: Send Request:"));
   uint8_t request[8];
-  request[0] = 253;
-  request[1] = 0x06; // change adress
-  request[2] = 0x00;    
-  request[3] = 0x04; // Register Address
-  request[4] = 0x00;
-  request[5] = new_address; // Number of Registers to read (1
+  // to the current address: only that sensor; to 253: every Truebner sensor on the bus
+  rs485_set_address_request(request, from_address, new_address);
   uint16_t crc = CRC16(request, 6);
   request[6] = lowByte(crc); // CRC Low Byte
   request[7] = highByte(crc); // CRC High Byte
@@ -558,7 +559,7 @@ int RS485I2CSensor::setAddress(uint8_t new_address) {
   active_i2c_RS485_mode = 0;
 
   // Validate response (echo of address, func code, reg high/low)
-  if (len < 6 || response[0] != 253 || response[1] != 0x06 || response[2] != 0x00 || response[3] != 0x04) {
+  if (!rs485_set_address_reply_ok(response, len, from_address)) {
     DEBUG_PRINTLN(F("i2c_rs485: setAddress response invalid"));
     return HTTP_RQT_NOT_RECEIVED;
   }
