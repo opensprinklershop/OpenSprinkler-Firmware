@@ -1197,7 +1197,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					}
 					#if defined(ESP8266)
 						if (os.last_reboot_cause == REBOOT_CAUSE_POWERON) {
-							strncat_P(postval, PSTR(". Unexpected reboot detected."), TMP_BUFFER_SIZE - strlen(postval) - 1);
+							{ size_t room = push_room(postval, TMP_BUFFER_SIZE-1); if (room > 1) strncat_P(postval, PSTR(". Unexpected reboot detected."), room - 1); }
 						}
 						append_esp8266_reboot_diag(postval, TMP_BUFFER_SIZE);
 					#endif
