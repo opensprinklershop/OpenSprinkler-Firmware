@@ -250,6 +250,10 @@ if __name__ == "__main__":
     csv_out = None
     if "--csv" in args:
         i = args.index("--csv")
+        if i + 1 >= len(args) or args[i + 1].startswith("--"):
+            sys.stderr.write("usage: mk_substrate_pdf.py [output.pdf] [--csv output.csv]\n"
+                             "--csv needs a file name\n")
+            sys.exit(2)
         csv_out = args[i + 1]
         del args[i:i + 2]
     build(args[0] if args else "docs/as_api_docs/SMT100_Substrat_VWC.pdf", csv_out)
