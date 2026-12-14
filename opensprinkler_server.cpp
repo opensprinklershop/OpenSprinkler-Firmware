@@ -8348,13 +8348,15 @@ void server_irrig_crop(OTF_PARAMS_DEF) {
 	int sid = -1, act = -1;
 	bool trace = false;
 	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("sid"), true)) {
-		// Interventions start watering: take digits only, not atoi's 0 for "abc" or ""
+		// Interventions start watering: take digits only, not atoi's 0 for "abc" or "".
+		// At most 3 digits (stations < 256), so the conversion cannot overflow.
 		if (!tmp_buffer[0]) handle_return(HTML_DATA_FORMATERROR);
 		for (const char *c = tmp_buffer; *c; c++) {
 			if (*c < '0' || *c > '9') handle_return(HTML_DATA_FORMATERROR);
 		}
-		sid = atoi(tmp_buffer);
-		if (sid < 0 || sid >= os.nstations) handle_return(HTML_DATA_OUTOFBOUND);
+		if (strlen(tmp_buffer) > 3) handle_return(HTML_DATA_OUTOFBOUND);
+		sid = (int)strtoul(tmp_buffer, NULL, 10);
+		if (sid >= os.nstations) handle_return(HTML_DATA_OUTOFBOUND);
 		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("shot"), true) && atoi(tmp_buffer) > 0) {
 			act = irrig_cs_shot((unsigned char)sid);
 		} else if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("pause"), true)) {
