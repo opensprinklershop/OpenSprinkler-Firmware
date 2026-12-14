@@ -276,6 +276,24 @@ void init_SC16IS752(uint32_t baudrate, uint8_t use2stopbits, uint parity) {
  * @param sensor
  * @return int
  */
+// What the UART chip is set to and whether the sensor supply is on. Shared by
+// read() and the address functions: read() only sets the chip up again when
+// its sensor needs other settings than the ones noted here.
+static uint32_t rs485_uart_baud = 0;
+static uint8_t rs485_uart_stop = 0xFF;
+static uint8_t rs485_uart_parity = 0xFF;
+static bool rs485_power_is_on = false;
+
+/** Sets the chip up for a Truebner sensor (9600 8E1), switches the supply on and notes both. */
+static void rs485_truebner_setup() {
+  init_SC16IS752(9600, 0, 1);
+  rs485_uart_baud = 9600;
+  rs485_uart_stop = 0;
+  rs485_uart_parity = 1;
+  set_rs485_power(true);
+  rs485_power_is_on = true;
+}
+
 int RS485I2CSensor::read(unsigned long time) {
   if (i2c_rs485_addr == 0) {
     sensor_rs485_i2c_init();
@@ -307,12 +325,8 @@ int RS485I2CSensor::read(unsigned long time) {
   bool isMois = type == SENSOR_SMT100_MOIS || type == SENSOR_TH100_MOIS;
   uint8_t code = isGeneric ? rs485_code : 0x03; // Read Holding Registers
 
-  static uint32_t current_baud = 0;
-  static uint8_t current_stop = 0xFF;
-  static uint8_t current_parity = 0xFF;
   static uint32_t rs485_power_on_time = 0;
   static uint32_t rs485_request_time = 0;
-  static bool rs485_power_is_on = false;
 
   // Mode 0: Init & Power ON
   if (active_i2c_RS485_mode == 0) {
@@ -320,13 +334,13 @@ int RS485I2CSensor::read(unsigned long time) {
     uint8_t stopbits = isGeneric ? rs485_flags.stopbits : 0; 
     uint8_t parity = isGeneric ? rs485_flags.parity : 1;
     
-    if (baudrate != current_baud || stopbits != current_stop || parity != current_parity) {
+    if (baudrate != rs485_uart_baud || stopbits != rs485_uart_stop || parity != rs485_uart_parity) {
       set_rs485_power(false); // Ensure OFF before init
       rs485_power_is_on = false;
       init_SC16IS752(baudrate, stopbits, parity);
-      current_baud = baudrate;
-      current_stop = stopbits;
-      current_parity = parity;
+      rs485_uart_baud = baudrate;
+      rs485_uart_stop = stopbits;
+      rs485_uart_parity = parity;
     }
     
     if (!rs485_power_is_on) {
@@ -513,13 +527,12 @@ int RS485I2CSensor::setAddressFrom(uint8_t from_address, uint8_t new_address) {
   active_i2c_RS485 = nr; // claim the bus for the duration of this operation
   active_i2c_RS485_mode = 0;
 
-  // Init chip
-  init_SC16IS752(9600, 0, 1); //Truebner default: 9600, 1 stopbit, even parity
-
-  // Switch power on. Between reads the sensor supply is off and the sensor
-  // needs about a second to boot, the same time read() gives it. After a
-  // preempted read a reply may still be on its way: let it pass as well.
-  set_rs485_power(true);
+  // Truebner default: 9600, 1 stopbit, even parity. Noted for read(), so a
+  // sensor with other settings (generic Modbus) sets the chip up again.
+  // Between reads the sensor supply is off and the sensor needs about a
+  // second to boot, the same time read() gives it. After a preempted read a
+  // reply may still be on its way: let it pass as well.
+  rs485_truebner_setup();
   delay(preempted ? 1300 : 1100);
   writeSC16Register(REG_MCR, 0x03); // Enable RTS and Auto RTS/CTS
 
@@ -592,8 +605,7 @@ int RS485I2CSensor::findAddress(uint8_t from_address, uint8_t *address) {
   bool preempted = active_i2c_RS485 > 0 && active_i2c_RS485 != (int)nr;
   active_i2c_RS485 = nr;
   active_i2c_RS485_mode = 0;
-  init_SC16IS752(9600, 0, 1);
-  set_rs485_power(true);
+  rs485_truebner_setup();
   delay(preempted ? 1300 : 1100);
   writeSC16Register(REG_MCR, 0x03);
 
@@ -655,6 +667,10 @@ int RS485I2CSensor::sendCommand(uint8_t address, uint16_t reg, uint16_t data, bo
   }
 
   init_SC16IS752(9600, 0, 0); // 9600, 1 stopbit, no parity
+  // noted for read(): the next sensor sets the chip up again for its own settings
+  rs485_uart_baud = 9600;
+  rs485_uart_stop = 0;
+  rs485_uart_parity = 0;
   active_i2c_RS485_mode = 0;
 
   // Switch power on
