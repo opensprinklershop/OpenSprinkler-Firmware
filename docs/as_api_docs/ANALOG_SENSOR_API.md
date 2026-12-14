@@ -345,7 +345,7 @@ Without `from` the request goes to the Truebner broadcast address 253, which eve
   "result": 1
 }
 ```
-`result` 16: the sensor did not answer (wrong current address, not connected) or the sensor number is unknown. `result` 17: `from` or `id` out of range (with `from` given, `id` must be 1..247). Firmware that knows `from` answers `/sa?nr=0&id=1&from=999` with 17 without touching the bus, older firmware with 16; older firmware ignores `from` and broadcasts.
+`result` 16: the sensor did not answer (wrong current address, not connected) or the sensor number is unknown. `result` 17: `from` or `id` out of range (`id` must be 1..247). Firmware that knows `from` answers `/sa?nr=0&id=1&from=999` with 17 without touching the bus, older firmware with 16; older firmware ignores `from` and broadcasts.
 
 When the echo of the sensor is lost, the firmware asks the new address for a reading and reports success if a sensor answers there. While the address is changed a reading of another sensor on the same bus is interrupted and repeated afterwards.
 
