@@ -25,6 +25,8 @@ $(BINARY): $(OBJECTS)
 test:
 	$(CXX) -std=gnu++14 -Wall -I. -o tests/test_irrigation_logic tests/test_irrigation_logic.cpp irrigation_logic.cpp -lm
 	./tests/test_irrigation_logic
+	$(CXX) -std=gnu++14 -Wall -I. -o tests/test_substrate_model tests/test_substrate_model.cpp -lm
+	./tests/test_substrate_model
 
 .PHONY: clean
 clean:

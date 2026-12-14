@@ -372,6 +372,7 @@ namespace {
     {SENSOR_WEATHER_TEMP_F, MatterSensorEndpoint::Temperature},
 
     {SENSOR_SMT100_MOIS, MatterSensorEndpoint::Humidity},
+    {SENSOR_SUBSTRATE_VWC, MatterSensorEndpoint::Humidity},
     {SENSOR_SMT50_MOIS, MatterSensorEndpoint::Humidity},
     {SENSOR_SMT100_ANALOG_MOIS, MatterSensorEndpoint::Humidity},
     {SENSOR_OSPI_ANALOG_P, MatterSensorEndpoint::Humidity},

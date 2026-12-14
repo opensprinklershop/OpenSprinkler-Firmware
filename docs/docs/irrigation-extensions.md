@@ -155,7 +155,45 @@ Irrigation by substrate water content (VWC) in phases, for greenhouse and contai
 
 Example: `GET /cg?pw=...&json={"en":1,"zones":[{"sid":2,"sn":5,"p1":480,"p2":660,"p3":960,"vt":45,"vm":40,"shot":30,"gap":900}]}`
 
-Without a valid VWC reading no shot is given. No shots while the controller is disabled, paused or locked out by a leak alarm. Shots appear in the log with program number 253 (the same number sensor monitors use). Do not put a steered zone into a program as well. State per zone: `ph` (0 dryback, 1 P1, 2 P2), `n` shots today, `vwc`, `peak`, `db` (dryback so far in % VWC), `next`. Counters live in RAM; after a restart the day starts again with zero shots.
+Without a valid VWC reading no shot is given. No shots while the controller is disabled, paused or locked out by a leak alarm. Shots appear in the log with program number 253 (the same number sensor monitors use). Do not put a steered zone into a program as well. State per zone: `ph` (0 dryback, 1 P1, 2 P2), `n` shots today, `vwc`, `peak`, `db` (dryback so far in % VWC), `next`. Counters live in RAM; after a restart the day starts again with zero shots. After a restart every zone first waits for `gap` before its first shot, so a reboot loop cannot water every few seconds.
+
+### Substrate moisture from permittivity (sensor type 70)
+
+The VWC of the SMT100 (moisture mode) is factory calibrated for mineral soils (Topp equation). In peat, coco coir, rock wool and other growing media it reads far too low in the wet range: coir at ε = 35 holds about 61 % water, the factory value shows 48 %. For crop steering in substrates use the sensor type **"Substrate moisture from permittivity"** and enter its number as `sn`.
+
+Setup in the app (add sensor):
+
+1. Add the SMT100 in **permittivity mode** as well (same Modbus ID as the moisture sensor).
+2. Add a sensor of type *Substrate moisture from permittivity*, choose the substrate, select the permittivity sensor and optionally a temperature sensor in the medium (e.g. the SMT100 in temperature mode).
+3. Use this sensor as the VWC sensor of the crop steering zone.
+
+| Key (`/sc`) | Default | Meaning |
+|---|---|---|
+| `psn` | – | number of the permittivity sensor (required) |
+| `tsn` | 0 | number of a temperature sensor in the medium (°C or °F), 0 = 20 °C |
+| `sub` | 2 | substrate: 0 mineral soil (factory calibration), 1 peat, 2 coco coir, 3 bark, 4 perlite, 5 rock wool, 6 living soil, 7 grow soil, 8 potting soil, 9 sand, 10 pumice, 11 expanded clay, 255 custom |
+| `edry` | 1.1 | `sub=255` only: permittivity of the dry medium |
+| `por` | 90 | `sub=255` only: porosity in %, upper bound of the VWC |
+
+Model (CRIM mixing): θ = (√ε − √ε_dry) / (√ε_water(T) − 1), limited to 0 … porosity. The slope depends on water only (ε_water = 80.1 at 20 °C, temperature dependent after Malmberg & Maryott); the medium enters through ε_dry = ((1 − φ)·√ε_solid + φ)² and the porosity φ.
+
+| Substrate | Porosity φ | ε solid |
+|---|---|---|
+| Peat | 92 % | 2.5 |
+| Coco coir | 94 % | 2.5 |
+| Bark | 80 % | 2.5 |
+| Perlite | 65 % | 3.5 |
+| Rock wool | 95 % | 5.0 |
+| Living soil | 65 % | 3.5 |
+| Grow soil | 85 % | 3.0 |
+| Potting soil | 80 % | 3.0 |
+| Sand | 38 % | 4.7 |
+| Pumice | 70 % | 5.0 |
+| Expanded clay | 50 % | 5.0 |
+
+These are typical values. For better accuracy use **Custom**: put the probe into the dry medium, enter the displayed permittivity as `edry` and the porosity from the substrate data sheet as `por`. Fine-tune with the sensor's linear correction (`lscale`/`loffset`). High salinity (EC) raises the measured permittivity and thus the displayed moisture.
+
+Some SMT100 interfaces deliver the permittivity as register value (ε × 100, e.g. 624 instead of 6.24); values of 100 and above are divided by 100 automatically. The raw value `nativedata` of the substrate sensor is ε × 100.
 
 ## 5. Matter (`/jm`, Matter firmware variant only)
 

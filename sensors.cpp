@@ -83,6 +83,7 @@
 #endif
 
 #include "sensor_group.h"
+#include "sensor_substrate.h"
 #if defined(ESP8266) || defined(ESP32)
   #include "sensor_rs485_i2c.h"
   #include "sensor_truebner_rs485.h"
@@ -2287,6 +2288,10 @@ SensorBase* sensor_make_obj(uint type, boolean ip_based) {
     case SENSOR_GROUP_RANGE:
       return new GroupSensor(type);
 
+    // Substrate moisture computed from a permittivity sensor
+    case SENSOR_SUBSTRATE_VWC:
+      return new SubstrateSensor(type);
+
     // Onboard digital inputs (SN1/SN2 active state)
     case SENSOR_ONBOARD_DIGITAL:
       return new InternalSensor(type);
@@ -3209,6 +3214,7 @@ unsigned char getSensorUnitId(int type) {
     case SENSOR_SMT50_TEMP:        return UNIT_DEGREE;
     case SENSOR_SMT100_ANALOG_MOIS: return UNIT_PERCENT;
     case SENSOR_SMT100_ANALOG_TEMP: return UNIT_DEGREE;
+    case SENSOR_SUBSTRATE_VWC:     return UNIT_PERCENT;
     case SENSOR_VH400:             return UNIT_PERCENT;
     case SENSOR_THERM200:          return UNIT_DEGREE;
     case SENSOR_AQUAPLUMB:         return UNIT_PERCENT;

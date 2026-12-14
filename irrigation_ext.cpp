@@ -729,6 +729,20 @@ static void cs_second(time_os_t curr_time) {
 	if (!irr.cs_en || !irr.n_cs) return;
 	if ((curr_time % IRRIG_CS_INTERVAL) != 3) return;
 	if ((ulong)curr_time < 1577836800UL) return; // clock not set yet
+	// The crop steering state lives in RAM only. After a restart start with the
+	// soak time instead of shooting at once, so that a reboot loop cannot water
+	// every few seconds.
+	static bool cs_boot_guard = false;
+	if (!cs_boot_guard) {
+		cs_boot_guard = true;
+		for (uint16_t i = 0; i < irr.n_cs; i++) {
+			IrlCsState &st = irr.cs[i].st;
+			if (!st.has_shot && irr.cs[i].cfg.gap_s) {
+				st.has_shot = 1;
+				st.next_shot_time = (uint32_t)curr_time + irr.cs[i].cfg.gap_s;
+			}
+		}
+	}
 	bool blocked = !os.status.enabled || os.status.pause_state || irrig_leak_lockout();
 
 	for (uint16_t i = 0; i < irr.n_cs; i++) {

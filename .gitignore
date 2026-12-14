@@ -37,3 +37,5 @@ esp_secure_cert_data/
 *.log
 tests/test_irrigation_logic
 tests/test_irrigation_logic.exe
+tests/test_substrate_model
+tests/test_substrate_model.exe

@@ -6106,6 +6106,7 @@ static const int sensor_types[] PROGMEM = {
 	SENSOR_SMT100_MOIS,
 	SENSOR_SMT100_TEMP,
 	SENSOR_SMT100_PMTY,
+	SENSOR_SUBSTRATE_VWC,
 	SENSOR_TH100_MOIS,
 	SENSOR_TH100_TEMP,
 	SENSOR_MODBUS_RTU,
@@ -6179,6 +6180,7 @@ static const char sensor_names_p[] PROGMEM =
 	"Truebner SMT100 RS485 Modbus, moisture mode\0"
 	"Truebner SMT100 RS485 Modbus, temperature mode\0"
 	"Truebner SMT100 RS485 Modbus, permittivity mode\0"
+	"Substrate moisture from permittivity\0"
 	"Truebner TH100 RS485 Modbus, humidity mode\0"
 	"Truebner TH100 RS485 Modbus, temperature mode\0"
 	"RS485/MODBUS RTU generic sensor / water meter\0"

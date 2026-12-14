@@ -155,7 +155,45 @@ Bewässerung nach Substratfeuchte (VWC) in Phasen, für Gewächshaus- und Topfku
 
 Beispiel: `GET /cg?pw=...&json={"en":1,"zones":[{"sid":2,"sn":5,"p1":480,"p2":660,"p3":960,"vt":45,"vm":40,"shot":30,"gap":900}]}`
 
-Ohne gültigen VWC-Wert gibt es keinen Shot. Keine Shots, solange der Controller deaktiviert oder pausiert ist oder ein Leckalarm sperrt. Shots erscheinen im Log mit Programmnummer 253 (dieselbe Nummer wie bei Sensor-Monitoren). Eine gesteuerte Zone nicht zusätzlich in ein Programm aufnehmen. Stand je Zone: `ph` (0 Dryback, 1 P1, 2 P2), `n` Shots heute, `vwc`, `peak`, `db` (bisheriger Dryback in % VWC), `next`. Die Zähler liegen im RAM; nach einem Neustart beginnt der Tag wieder mit null Shots.
+Ohne gültigen VWC-Wert gibt es keinen Shot. Keine Shots, solange der Controller deaktiviert oder pausiert ist oder ein Leckalarm sperrt. Shots erscheinen im Log mit Programmnummer 253 (dieselbe Nummer wie bei Sensor-Monitoren). Eine gesteuerte Zone nicht zusätzlich in ein Programm aufnehmen. Stand je Zone: `ph` (0 Dryback, 1 P1, 2 P2), `n` Shots heute, `vwc`, `peak`, `db` (bisheriger Dryback in % VWC), `next`. Die Zähler liegen im RAM; nach einem Neustart beginnt der Tag wieder mit null Shots. Nach einem Neustart wartet jede Zone zuerst die Pause `gap` ab, bevor sie den ersten Shot gibt; eine Neustart-Schleife kann so nicht im Sekundentakt gießen.
+
+### Substrat-Feuchte aus der Permittivität (Sensortyp 70)
+
+Der VWC-Wert des SMT100 (Feuchte-Modus) ist ab Werk für Mineralböden kalibriert (Topp-Gleichung). In Torf, Kokos, Steinwolle und anderen Substraten zeigt er im feuchten Bereich viel zu wenig: Kokos mit ε = 35 hat etwa 61 % Wasser, der Werkswert zeigt 48 %. Für Crop Steering in Substraten daher den Sensortyp **„Substrat-Feuchte aus Permittivität“** verwenden und dessen Nummer als `sn` eintragen.
+
+Einrichtung in der App (Sensor hinzufügen):
+
+1. Den SMT100 zusätzlich im **Permittivitäts-Modus** anlegen (gleiche Modbus-ID wie der Feuchte-Sensor).
+2. Einen Sensor vom Typ *Substrat-Feuchte aus Permittivität* anlegen, Substrat wählen, den Permittivitäts-Sensor auswählen, optional einen Temperatursensor im Substrat (z. B. den SMT100 im Temperatur-Modus).
+3. Diesen Sensor bei Crop Steering als VWC-Sensor eintragen.
+
+| Schlüssel (`/sc`) | Standard | Bedeutung |
+|---|---|---|
+| `psn` | – | Nummer des Permittivitäts-Sensors (Pflicht) |
+| `tsn` | 0 | Nummer eines Temperatursensors im Substrat (°C oder °F), 0 = 20 °C |
+| `sub` | 2 | Substrat: 0 Mineralboden (Werkskalibrierung), 1 Torf, 2 Kokos, 3 Rinde, 4 Perlite, 5 Steinwolle, 6 Living Soil, 7 Grow-Erde, 8 Blumenerde, 9 Sand, 10 Bims, 11 Blähton, 255 benutzerdefiniert |
+| `edry` | 1.1 | nur `sub=255`: Permittivität des trockenen Substrats |
+| `por` | 90 | nur `sub=255`: Porosität in %, Obergrenze der VWC |
+
+Rechnung (CRIM-Mischmodell): θ = (√ε − √ε_trocken) / (√ε_Wasser(T) − 1), begrenzt auf 0 … Porosität. Die Steigung hängt nur vom Wasser ab (ε_Wasser = 80,1 bei 20 °C, temperaturabhängig nach Malmberg & Maryott); das Substrat geht über ε_trocken = ((1 − φ)·√ε_Feststoff + φ)² und die Porosität φ ein.
+
+| Substrat | Porosität φ | ε Feststoff |
+|---|---|---|
+| Torf | 92 % | 2,5 |
+| Kokos | 94 % | 2,5 |
+| Rinde | 80 % | 2,5 |
+| Perlite | 65 % | 3,5 |
+| Steinwolle | 95 % | 5,0 |
+| Living Soil | 65 % | 3,5 |
+| Grow-Erde | 85 % | 3,0 |
+| Blumenerde | 80 % | 3,0 |
+| Sand | 38 % | 4,7 |
+| Bims | 70 % | 5,0 |
+| Blähton | 50 % | 5,0 |
+
+Die Werte sind typische Richtwerte. Genauer wird es mit **Benutzerdefiniert**: den Sensor in das trockene Substrat stecken, die angezeigte Permittivität als `edry` eintragen und die Porosität aus dem Datenblatt des Substrats als `por`. Feinabgleich über die lineare Korrektur (`lscale`/`loffset`) des Sensors. Hohe Salzgehalte (EC) erhöhen die gemessene Permittivität und damit die angezeigte Feuchte.
+
+Manche SMT100-Schnittstellen liefern die Permittivität als Registerwert (ε × 100, z. B. 624 statt 6,24); Werte ab 100 werden automatisch durch 100 geteilt. Der Rohwert `nativedata` des Substrat-Sensors ist ε × 100.
 
 ## 5. Matter (`/jm`, nur Matter-Variante der Firmware)
 
