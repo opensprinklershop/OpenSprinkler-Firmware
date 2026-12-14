@@ -344,6 +344,7 @@ struct CsStateRec {
 	uint16_t ec_day;
 	float    vwc_peak, peak_prev, night_db;
 	uint32_t pause_until;
+	uint32_t next_shot_time; // 0 = no shot yet
 	float    ec_sum;
 	uint32_t ec_n;
 	CsHist   hist[IRRIG_CS_HIST_DAYS];
@@ -375,6 +376,7 @@ static void cs_state_save() {
 		r[i].peak_prev = z.st.peak_prev;
 		r[i].night_db = z.st.night_db;
 		r[i].pause_until = z.st.pause_until;
+		r[i].next_shot_time = z.st.has_shot ? z.st.next_shot_time : 0;
 		r[i].ec_sum = z.ec_sum;
 		r[i].ec_n = z.ec_n;
 		memcpy(r[i].hist, z.hist, sizeof(z.hist));
@@ -405,6 +407,8 @@ static void cs_state_load() {
 			z.st.peak_prev = r.peak_prev;
 			z.st.night_db = (r.night_db >= 0 && r.night_db <= 100) ? r.night_db : -1;
 			z.st.pause_until = r.pause_until;
+			z.st.has_shot = r.next_shot_time ? 1 : 0;
+			z.st.next_shot_time = r.next_shot_time;
 			z.ec_day = r.ec_day;
 			if (r.ec_sum >= 0 && r.ec_n < 100000UL) { z.ec_sum = r.ec_sum; z.ec_n = r.ec_n; }
 			memcpy(z.hist, r.hist, sizeof(z.hist));
