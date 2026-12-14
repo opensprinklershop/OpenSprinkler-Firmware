@@ -27,6 +27,8 @@ test:
 	./tests/test_irrigation_logic
 	$(CXX) -std=gnu++14 -Wall -I. -o tests/test_rs485_address tests/test_rs485_address.cpp
 	./tests/test_rs485_address
+	$(CXX) -std=gnu++14 -Wall -I. -o tests/test_substrate_model tests/test_substrate_model.cpp -lm
+	./tests/test_substrate_model
 
 .PHONY: clean
 clean:

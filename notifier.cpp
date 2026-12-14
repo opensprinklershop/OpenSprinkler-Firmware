@@ -373,6 +373,14 @@ static void outbound_note_result(bool ok) {
 #define PUSH_TOPIC_LEN	120
 #define PUSH_PAYLOAD_LEN TMP_BUFFER_SIZE
 
+/** Space left for appending to a buffer of cap bytes: 0 when it is full, so
+ *  that the size passed to snprintf never wraps around (size_t). With 0
+ *  snprintf writes nothing. */
+static inline size_t push_room(const char *buf, size_t cap) {
+	size_t len = strlen(buf);
+	return len < cap ? cap - len : 0;
+}
+
 #if defined(ESP8266) || defined(ESP32) || defined(OSPI) || defined(OSBO)
 #if defined(ESP8266) || defined(ESP32)
 extern bool useEth;
@@ -773,7 +781,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				snprintf_P(topic, PUSH_TOPIC_LEN, PSTR("station/%d"), lval);
 				strcat_P(payload, PSTR("{\"state\":1"));
 				if((int)fval > 0){
-					snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"duration\":%d"), (int)fval);
+					snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR(",\"duration\":%d"), (int)fval);
 				}
 				strcat_P(payload, PSTR("}"));
 			}
@@ -783,7 +791,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				strcat_P(postval, PSTR("] just turned on."));
 				if((int)fval > 0){
 					strcat_P(postval, PSTR(" It's scheduled to run for "));
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" %d minutes %d seconds."), (int)fval/60, (int)fval%60);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" %d minutes %d seconds."), (int)fval/60, (int)fval%60);
 				}
 				if(email_enabled) { email_message.subject += PSTR("station event"); }
 			}			break;
@@ -794,15 +802,15 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				snprintf_P(topic, PUSH_TOPIC_LEN, PSTR("station/%d"), lval);
 				strcat_P(payload, PSTR("{\"state\":0"));
 				if((int)fval > 0) {
-					snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"duration\":%d"), (int)fval);
+					snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR(",\"duration\":%d"), (int)fval);
 					if (os.iopts[IOPT_SENSOR1_TYPE]==SENSOR_TYPE_FLOW) {
 						float gpm = flow_last_gpm * flow_volume_per_pulse;
 						#if defined(OS_AVR)
-						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"flow\":%d.%02d"), (int)gpm, (int)(gpm*100)%100);
+						snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR(",\"flow\":%d.%02d"), (int)gpm, (int)(gpm*100)%100);
 						#else
-						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"flow\":%.2f"), gpm);
+						snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR(",\"flow\":%.2f"), gpm);
 						// metered volume of the run (flow units)
-						snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR(",\"volume\":%.2f"), flow_last_volume);
+						snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR(",\"volume\":%.2f"), flow_last_volume);
 						#endif
 					}
 				}
@@ -814,15 +822,15 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				strcat_P(postval, PSTR("] closed."));
 				if((int)fval > 0) {
 					strcat_P(postval, PSTR(" It ran for "));
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" %d minutes %d seconds."), (int)fval/60, (int)fval%60);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" %d minutes %d seconds."), (int)fval/60, (int)fval%60);
 				}
 
 				if(os.iopts[IOPT_SENSOR1_TYPE]==SENSOR_TYPE_FLOW) {
 					float gpm = flow_last_gpm * flow_volume_per_pulse;
 					#if defined(OS_AVR)
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" Flow rate: %d.%02d"), (int)gpm, (int)(gpm*100)%100);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" Flow rate: %d.%02d"), (int)gpm, (int)(gpm*100)%100);
 					#else
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" Flow rate: %.2f"), gpm);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" Flow rate: %.2f"), gpm);
 					#endif
 				}
 				if(email_enabled) { email_message.subject += PSTR("station event"); }
@@ -844,7 +852,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 						(int)fval, ((int)(fval*100))%100, (int)learned, ((int)(learned*100))%100, bval == 2 ? "high" : "low");
 				}
 				if (ifttt_enabled || email_enabled) {
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 						PSTR("Flow too %s: station [%s] takes %d.%02d per minute, learned value is %d.%02d"),
 						bval == 2 ? "high" : "low", sname, (int)fval, ((int)(fval*100))%100, (int)learned, ((int)(learned*100))%100);
 					if(email_enabled) { email_message.subject += PSTR("- FLOW ALERT"); }
@@ -921,11 +929,11 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					#if defined(ARDUINO)
 					tmElements_t tm;
 					breakTime(curr_time, tm);
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
 						1970+tm.Year, tm.Month, tm.Day, tm.Hour, tm.Minute, tm.Second);
 					#else
 					struct tm *ti = gmtime(&curr_time);
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
 						ti->tm_year+1900, ti->tm_mon+1, ti->tm_mday, ti->tm_hour, ti->tm_min, ti->tm_sec);
 					#endif
 
@@ -936,16 +944,16 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					strcat_P(postval, PSTR("]"));
 					if(fval > 0){ // if there is a valid duration
 						strcat_P(postval, PSTR(" ran for "));
-						snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("%d minutes %d seconds."), (int)fval/60, ((int)fval%60));
+						snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("%d minutes %d seconds."), (int)fval/60, ((int)fval%60));
 					}
 
 					strcat_P(postval, PSTR(" FLOW ALERT!"));
 					float gpm = flow_last_gpm * flow_volume_per_pulse;
 					#if defined(OS_AVR)
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" | Flow rate: %d.%02d > Flow alert setpoint: %d.%02d"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" | Flow rate: %d.%02d > Flow alert setpoint: %d.%02d"),
 						(int)gpm, (int)(gpm*100)%100, (int)flow_gpm_alert_setpoint, (int)(flow_gpm_alert_setpoint*100)%100);
 					#else
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" | Flow rate: %.2f > Flow alert setpoint: %.4f"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" | Flow rate: %.2f > Flow alert setpoint: %.4f"),
 						gpm, flow_gpm_alert_setpoint);
 					#endif
 
@@ -968,10 +976,10 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				snprintf_P(topic, PUSH_TOPIC_LEN, PSTR("program/%d"), lval);
 				if(fval<0) {
 					strcat_P(payload, PSTR("{\"state\":\"skipped\",\"wtrestr\":"));
-					snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR("%d"), (int)bval); // if a program is skipped, also output the wt_restricted variable
+					snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR("%d"), (int)bval); // if a program is skipped, also output the wt_restricted variable
 				} else {
 					strcat_P(payload, PSTR("{\"state\":1,\"wl\":"));
-					snprintf_P(payload+strlen(payload), PUSH_PAYLOAD_LEN, PSTR("%d"), (int)fval);
+					snprintf_P(payload+strlen(payload), push_room(payload, PUSH_PAYLOAD_LEN), PSTR("%d"), (int)fval);
 				}
 				strcat_P(payload, PSTR("}"));
 			}
@@ -991,7 +999,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					if(lval<pd.nprograms) strcat(postval, prog.name);
 				}
 				if(fval>0) {
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" with %d%% water level."), (int)fval);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" with %d%% water level."), (int)fval);
 				}
 
 				if(email_enabled) { email_message.subject += PSTR("program event"); }
@@ -1067,9 +1075,9 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				}
 				if (ifttt_enabled || email_enabled) {
 					#if defined(OS_AVR)
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("Flow count: %d, volume: %d.%02d"), (int)lval, (int)vol, (int)(vol*100)%100);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("Flow count: %d, volume: %d.%02d"), (int)lval, (int)vol, (int)(vol*100)%100);
 					#else
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("Flow count: %d, volume: %.2f"), (int)lval, vol);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("Flow count: %d, volume: %.2f"), (int)lval, vol);
 					#endif
 					if(email_enabled) { email_message.subject += PSTR("flow sensor event"); }
 				}
@@ -1107,11 +1115,11 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					#if defined(ARDUINO)
 					tmElements_t tm;
 					breakTime(curr_time, tm);
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
 						1970+tm.Year, tm.Month, tm.Day, tm.Hour, tm.Minute, tm.Second);
 					#else
 					struct tm *ti = gmtime(&curr_time);
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("%04d-%02d-%02d %02d:%02d:%02d"),
 						ti->tm_year+1900, ti->tm_mon+1, ti->tm_mday, ti->tm_hour, ti->tm_min, ti->tm_sec);
 					#endif
 
@@ -1129,13 +1137,13 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					switch(bval) {
 						case CURR_ALERT_TYPE_UNDER:
 							strcat_P(postval, PSTR(" UNDERCURRENT detected!"));
-							snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" | %dmA < imin threshold: %dmA"),
+							snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" | %dmA < imin threshold: %dmA"),
 								curr, imin);
 							break;
 						case CURR_ALERT_TYPE_OVER_STATION:
 						case CURR_ALERT_TYPE_OVER_SYSTEM:
 							strcat_P(postval, PSTR(" OVERCURRENT detected!"));
-							snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR(" | %dmA > imax limit: %dmA. The affected station(s) have been closed."),
+							snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR(" | %dmA > imax limit: %dmA. The affected station(s) have been closed."),
 								curr, imax+((bval==CURR_ALERT_TYPE_OVER_STATION)?OVERCURRENT_INRUSH_EXTRA:0));
 							break;
 					}
@@ -1161,7 +1169,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					ip2string(postval, TMP_BUFFER_SIZE, ip);
 				}
 				if(fval>=0) {
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("water level updated: %d%%."), (int)fval);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("water level updated: %d%%."), (int)fval);
 				}
 				if(email_enabled) { email_message.subject += PSTR("weather update event"); }
 			}
@@ -1174,7 +1182,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 			}
 			if (ifttt_enabled || email_enabled) {
 				#if defined(ARDUINO)
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE, PSTR("rebooted. Cause: %d. Device IP: "), os.last_reboot_cause);
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1), PSTR("rebooted. Cause: %d. Device IP: "), os.last_reboot_cause);
 					#if defined(ESP8266) || defined(ESP32)
 					{
 						IPAddress _ip;
@@ -1189,7 +1197,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					}
 					#if defined(ESP8266)
 						if (os.last_reboot_cause == REBOOT_CAUSE_POWERON) {
-							strncat_P(postval, PSTR(". Unexpected reboot detected."), TMP_BUFFER_SIZE - strlen(postval) - 1);
+							{ size_t room = push_room(postval, TMP_BUFFER_SIZE-1); if (room > 1) strncat_P(postval, PSTR(". Unexpected reboot detected."), room - 1); }
 						}
 						append_esp8266_reboot_diag(postval, TMP_BUFFER_SIZE);
 					#endif
@@ -1225,11 +1233,11 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 				}
 				if (ifttt_enabled) {
 					#if defined(OS_AVR)
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 						PSTR("Monthly water report %d/%02d: flow count %lu, volume %d.%02d L"),
 						rpt_year, rpt_month, (ulong)lval, (int)fval, (int)(fval*100)%100);
 					#else
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 						PSTR("Monthly water report %d/%02d: flow count %lu, volume %.2f L"),
 						rpt_year, rpt_month, (ulong)lval, fval);
 					#endif
@@ -1320,7 +1328,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"station\":%d,\"name\":\"%s\"}"), lval, sname);
 				}
 				if (ifttt_enabled || email_enabled) {
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 						PSTR("No flow detected: station [%s] is open but flow sensor reports no water flow"), sname);
 					if(email_enabled) { email_message.subject += PSTR("- NO FLOW ALERT"); }
 				}
@@ -1336,7 +1344,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 						snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"flow_pulses\":%lu,\"flow_rate\":%d.%02d}"), (ulong)lval, (int)fval, ((int)(fval*100))%100);
 					}
 					if (ifttt_enabled || email_enabled) {
-						snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+						snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 							PSTR("Leak warning: flow of %d.%02d per minute while all stations are closed"), (int)fval, ((int)(fval*100))%100);
 						if(email_enabled) { email_message.subject += PSTR("- LEAK ALERT"); }
 					}
@@ -1347,7 +1355,7 @@ void push_message(uint32_t type, uint32_t lval, float fval, uint8_t bval) {
 					snprintf_P(payload, PUSH_PAYLOAD_LEN, PSTR("{\"flow_pulses\":%lu}"), (ulong)lval);
 				}
 				if (ifttt_enabled || email_enabled) {
-					snprintf_P(postval+strlen(postval), TMP_BUFFER_SIZE,
+					snprintf_P(postval+strlen(postval), push_room(postval, TMP_BUFFER_SIZE-1),
 						PSTR("Pipe burst warning: %lu flow pulses detected while all stations are closed"), (ulong)lval);
 					if(email_enabled) { email_message.subject += PSTR("- PIPE BURST ALERT"); }
 				}

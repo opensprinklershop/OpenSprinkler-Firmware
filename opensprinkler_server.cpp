@@ -2702,7 +2702,7 @@ void server_json_log(OTF_PARAMS_DEF) {
 		int hist = atoi(tmp_buffer);
 		if (hist< 0 || hist > 365) handle_return(HTML_DATA_OUTOFBOUND);
 		end = os.now_tz() / 86400L;
-		start = end - hist;
+		start = (end > (unsigned int)hist) ? end - hist : 0;  // clock not set yet: no unsigned wrap-around
 	}
 	else
 	{
@@ -6141,6 +6141,7 @@ static const int sensor_types[] PROGMEM = {
 	SENSOR_SMT100_MOIS,
 	SENSOR_SMT100_TEMP,
 	SENSOR_SMT100_PMTY,
+	SENSOR_SUBSTRATE_VWC,
 	SENSOR_TH100_MOIS,
 	SENSOR_TH100_TEMP,
 	SENSOR_MODBUS_RTU,
@@ -6214,6 +6215,7 @@ static const char sensor_names_p[] PROGMEM =
 	"Truebner SMT100 RS485 Modbus, moisture mode\0"
 	"Truebner SMT100 RS485 Modbus, temperature mode\0"
 	"Truebner SMT100 RS485 Modbus, permittivity mode\0"
+	"Substrate moisture from permittivity\0"
 	"Truebner TH100 RS485 Modbus, humidity mode\0"
 	"Truebner TH100 RS485 Modbus, temperature mode\0"
 	"RS485/MODBUS RTU generic sensor / water meter\0"
@@ -8392,7 +8394,7 @@ void server_flow_stats(OTF_PARAMS_DEF) {
 		int hist = atoi(tmp_buffer);
 		if (hist < 0 || hist > 365) handle_return(HTML_DATA_OUTOFBOUND);
 		end = os.now_tz() / 86400L;
-		start = end - hist;
+		start = (end > (unsigned int)hist) ? end - hist : 0;  // clock not set yet: no unsigned wrap-around
 	} else {
 		if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("start"), true)) handle_return(HTML_DATA_MISSING);
 		start = strtoul(tmp_buffer, NULL, 0) / 86400L;

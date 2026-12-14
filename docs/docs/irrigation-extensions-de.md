@@ -213,6 +213,65 @@ Shots des Tages, Höchstwerte, Pause und der 7-Tage-Verlauf überstehen einen Ne
 
 In der App zeigt die Seite *Crop Steering* (Hauptseite) diese Werte je Tisch; wer möchte, macht sie zur Startseite. Die Einrichtung der Zonen bleibt unter **Erweitert → Crop Steering**.
 
+### Substrat-Feuchte aus der Permittivität (Sensortyp 70)
+
+Der VWC-Wert des SMT100 (Feuchte-Modus) ist ab Werk für Mineralböden kalibriert (Topp-Gleichung). In Torf, Kokos, Steinwolle und anderen Substraten zeigt er im feuchten Bereich viel zu wenig: Kokos mit ε = 35 hat etwa 61 % Wasser, der Werkswert zeigt 48 %. Für Crop Steering in Substraten daher den Sensortyp **„Substrat-Feuchte aus Permittivität“** verwenden und dessen Nummer als `sn` eintragen.
+
+Einrichtung in der App (Sensor hinzufügen):
+
+1. Den SMT100 zusätzlich im **Permittivitäts-Modus** anlegen (gleiche Modbus-ID wie der Feuchte-Sensor).
+2. Einen Sensor vom Typ *Substrat-Feuchte aus Permittivität* anlegen, Substrat wählen, den Permittivitäts-Sensor auswählen, optional einen Temperatursensor im Substrat (z. B. den SMT100 im Temperatur-Modus).
+3. Diesen Sensor bei Crop Steering als VWC-Sensor eintragen.
+
+| Schlüssel (`/sc`) | Standard | Bedeutung |
+|---|---|---|
+| `psn` | – | Nummer des Permittivitäts-Sensors (Pflicht) |
+| `tsn` | 0 | Nummer eines Temperatursensors im Substrat (°C oder °F), 0 = 20 °C |
+| `sub` | 2 | Substrat: 0 Mineralboden (Werkskalibrierung), 1 Torf, 2 Kokos, 3 Rinde, 4 Perlite, 5 Steinwolle, 6 Living Soil, 7 Grow-Erde, 8 Blumenerde, 9 Sand, 10 Bims, 11 Blähton, 255 benutzerdefiniert |
+| `edry` | 1.1 | nur `sub=255`: Permittivität des trockenen Substrats |
+| `por` | 90 | nur `sub=255`: Porosität in %, Obergrenze der VWC |
+| `alpha` | 0.5 | Exponent α des Mischmodells, 0,05 ≤ \|α\| ≤ 1. 0,5 = CRIM, 0,33 = Looyenga |
+| `tc` | 1 | 1 = Permittivität des Wassers folgt der Temperatur von `tsn`, 0 = fest 20 °C. Fehlt der Schlüssel in einer bestehenden Konfiguration, bleibt die Korrektur an; die App legt neue Sensoren mit 0 an |
+| `cal` | leer | Kalibrierpunkte `ε:VWC[:T];…`, höchstens 6. Leer = keine |
+
+Nur lesbar in `/sl`: `fa`, `fed`, `fn` = Exponent, Trockenpermittivität und Zahl der Kalibrierpunkte, mit denen gerechnet wird.
+
+Rechnung (CRIM-Mischmodell): θ = (√ε − √ε_trocken) / (√ε_Wasser(T) − 1), begrenzt auf 0 … Porosität. Die Steigung hängt nur vom Wasser ab (ε_Wasser = 80,1 bei 20 °C, temperaturabhängig nach Malmberg & Maryott); das Substrat geht über ε_trocken = ((1 − φ)·√ε_Feststoff + φ)² und die Porosität φ ein.
+
+| Substrat | Porosität φ | ε Feststoff |
+|---|---|---|
+| Torf | 92 % | 2,5 |
+| Kokos | 94 % | 2,5 |
+| Rinde | 80 % | 2,5 |
+| Perlite | 65 % | 3,5 |
+| Steinwolle | 95 % | 5,0 |
+| Living Soil | 65 % | 3,5 |
+| Grow-Erde | 85 % | 3,0 |
+| Blumenerde | 80 % | 3,0 |
+| Sand | 38 % | 4,7 |
+| Bims | 70 % | 5,0 |
+| Blähton | 50 % | 5,0 |
+
+Die Werte sind typische Richtwerte. Genauer wird es mit **Benutzerdefiniert**: den Sensor in das trockene Substrat stecken, die angezeigte Permittivität als `edry` eintragen und die Porosität aus dem Datenblatt des Substrats als `por`. Feinabgleich über die lineare Korrektur (`lscale`/`loffset`) des Sensors. Hohe Salzgehalte (EC) erhöhen die gemessene Permittivität und damit die angezeigte Feuchte.
+
+Manche SMT100-Schnittstellen liefern die Permittivität als Registerwert (ε × 100, z. B. 624 statt 6,24); Werte ab 100 werden automatisch durch 100 geteilt. Der Rohwert `nativedata` des Substrat-Sensors ist ε × 100.
+
+#### Mischmodell, Kalibrierung und Grenzen
+
+CRIM ist der Fall α = ½ des Potenzgesetzes ε^α = θ·ε_Wasser^α + (1 − φ)·ε_Feststoff^α + (φ − θ) (Kaatze/Hübner, *Electromagnetic Moisture Measurement*, 2016, Gl. 176/177), aufgelöst: θ = (ε^α − ε_trocken^α) / (ε_Wasser^α − 1). Kein festes Modell passt auf jedes Substrat. Deshalb ist α einstellbar, und der Sensor lässt sich mit Messpunkten kalibrieren:
+
+1. Probe mit bekanntem Volumen entnehmen (z. B. Stechzylinder 100 ml) und den angezeigten Messwert notieren – in der App „Messpunkt erfassen“.
+2. Probe wiegen, trocknen (105 °C bis zur Gewichtskonstanz), wieder wiegen. Vol.-% = Gewichtsverlust in g / Volumen in ml × 100.
+3. Den Wert zum Messpunkt eintragen.
+
+Ein Punkt legt die Trockenpermittivität fest (die Kurve geht durch den Punkt). Ab zwei Punkten, die mindestens 5 Vol.-% auseinanderliegen, wird zusätzlich α angepasst (Suche 0,20 … 1,00, kleinste Fehlerquadrate). Liegt ein Punkt über der Porosität der Voreinstellung, wandert die Obergrenze mit. Mit Punkten rechnet auch „Mineralboden“ nach dem Potenzgesetz statt nach Topp. Laut Datenblatt erreicht der SMT100 ab Werk ±3 % (mineralische Böden) und mit materialspezifischer Kalibrierung ±1 %.
+
+Grenzen, nach Auskunft des Herstellers:
+
+- **Temperatur**: Der SMT100 kompensiert die Temperatur nicht. Die Korrektur `tc` gilt für freies Wasser; an das Substrat gebundenes Wasser (viel davon in Torf und Kokos) verhält sich anders, eine allgemeine Kompensation gibt es nicht. Im Zweifel `tc=0`.
+- **Leitfähigkeit**: Düngelösung mit 2–4 mS/cm erhöht die gemessene Permittivität merklich, der Sensor korrigiert das nicht, die Firmware auch nicht. Mit der eigenen Nährlösung kalibrieren.
+- **Einbau**: Das Messfeld reicht bis etwa 1 Liter. Gefäß oder Substratblock mindestens 1 Liter, mindestens 5 cm Substrat rund um den Sensor; kleine Steinwollwürfel sind zu klein. Keine Luftspalte; grobes Material (Kokos-Chips, Blähton) verfälscht. Sensor waagerecht und hochkant einbauen, das schwarze Gehäuse mit dem Temperaturfühler mit ins Substrat, kein Kabelstoß unter der Oberfläche. Bei Frost gibt es keine gültige Feuchte.
+
 ## 5. Matter (`/jm`, nur Matter-Variante der Firmware)
 
 Die Matter-Variante stellt bereits jede Station als Water Valve, Programme als On/Off Plug-in Unit und Bodenfeuchtesensoren als Humidity Sensor bereit. Neue Optionen, gesetzt mit `GET /jm?pw=...&stn=0|1&flow=0|1&irr=0|1` und nach einem Neustart wirksam:

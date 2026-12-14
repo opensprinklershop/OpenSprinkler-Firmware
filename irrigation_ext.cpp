@@ -280,11 +280,10 @@ struct WbStateDay {
 };
 
 static void wb_state_save() {
-	irr.wb_dirty = 0;
-	if (!irr.n_wb) return;
+	if (!irr.n_wb) { irr.wb_dirty = 0; return; }
 	size_t len = sizeof(WbStateHeader) + irr.n_wb * sizeof(WbStateRec) + sizeof(WbStateDay);
 	uint8_t *buf = (uint8_t*)malloc(len);
-	if (!buf) return;
+	if (!buf) return;  // keep wb_dirty set: retried on the next save slot
 	memset(buf, 0, len);
 	WbStateHeader *h = (WbStateHeader*)buf;
 	h->magic = IRRIG_STATE_MAGIC;
@@ -304,6 +303,7 @@ static void wb_state_save() {
 	// the file never shrinks below what is read back: n in the header bounds the read
 	file_write_block(IRRIG_STATE_FILENAME, buf, 0, len);
 	free(buf);
+	irr.wb_dirty = 0;
 }
 
 static void wb_state_load() {
@@ -982,6 +982,20 @@ static void cs_second(time_os_t curr_time) {
 	if (!irr.cs_en || !irr.n_cs) return;
 	if ((curr_time % IRRIG_CS_INTERVAL) != 3) return;
 	if ((ulong)curr_time < 1577836800UL) return; // clock not set yet
+	// After a restart a zone without a shot today starts with the soak time
+	// instead of shooting at once, so that a reboot loop cannot water every few
+	// seconds. (Zones with a shot today carry their soak time in irrigcs.dat.)
+	static bool cs_boot_guard = false;
+	if (!cs_boot_guard) {
+		cs_boot_guard = true;
+		for (uint16_t i = 0; i < irr.n_cs; i++) {
+			IrlCsState &st = irr.cs[i].st;
+			if (!st.has_shot && irr.cs[i].cfg.gap_s) {
+				st.has_shot = 1;
+				st.next_shot_time = (uint32_t)curr_time + irr.cs[i].cfg.gap_s;
+			}
+		}
+	}
 
 	for (uint16_t i = 0; i < irr.n_cs; i++) {
 		CsZone &z = irr.cs[i];

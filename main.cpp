@@ -3314,6 +3314,13 @@ static const char log_type_names[] PROGMEM =
 	"s2\0"
 	"cu\0";
 
+/** Space left in tmp_buffer for an append of at most TMP_BUFFER_SIZE bytes in all:
+ *  0 when that much is used, so the size passed to snprintf never wraps around. */
+static inline size_t tmp_room() {
+	size_t len = strlen(tmp_buffer);
+	return len < TMP_BUFFER_SIZE ? TMP_BUFFER_SIZE - len : 0;
+}
+
 void write_flow_log(double volume, uint8_t unitid, ulong duration, time_os_t curr_time) {
 	if (!os.iopts[IOPT_ENABLE_LOGGING]) return;
 
@@ -3367,9 +3374,9 @@ void write_flow_log(double volume, uint8_t unitid, ulong duration, time_os_t cur
 #if defined(ARDUINO)
 	dtostrf(volume, 0, 2, tmp_buffer + strlen(tmp_buffer));
 #else
-	snprintf(tmp_buffer + strlen(tmp_buffer), TMP_BUFFER_SIZE - strlen(tmp_buffer), "%.2f", volume);
+	snprintf(tmp_buffer + strlen(tmp_buffer), tmp_room(), "%.2f", volume);
 #endif
-	snprintf(tmp_buffer + strlen(tmp_buffer), TMP_BUFFER_SIZE - strlen(tmp_buffer), ",\"fl\",%lu,%lu,%u]\r\n", duration, curr_time, unitid);
+	snprintf(tmp_buffer + strlen(tmp_buffer), tmp_room(), ",\"fl\",%lu,%lu,%u]\r\n", duration, curr_time, unitid);
 
 #if defined(ARDUINO)
 	#if defined(ESP8266) || defined(ESP32)
@@ -3508,14 +3515,14 @@ void write_log(unsigned char type, time_os_t curr_time) {
 		#if defined(ARDUINO)
 		dtostrf(flow_last_gpm,5,2,tmp_buffer+strlen(tmp_buffer));
 		#else
-		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE, "%5.2f", flow_last_gpm);
+		snprintf(tmp_buffer+strlen(tmp_buffer), tmp_room(), "%5.2f", flow_last_gpm);
 		#endif
 		// metered volume of this run (flow units), 6th field of a station record
 		strcat_P(tmp_buffer, PSTR(","));
 		#if defined(ARDUINO)
 		dtostrf(flow_last_volume,0,2,tmp_buffer+strlen(tmp_buffer));
 		#else
-		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE-strlen(tmp_buffer), "%.2f", flow_last_volume);
+		snprintf(tmp_buffer+strlen(tmp_buffer), tmp_room(), "%.2f", flow_last_volume);
 		#endif
 	}
 	strcat_P(tmp_buffer, PSTR("]\r\n"));
