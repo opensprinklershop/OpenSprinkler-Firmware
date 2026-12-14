@@ -117,6 +117,7 @@ struct CsZone {
 	IrlCsState st;
 	float last_vwc;
 	uint8_t vwc_ok;
+	uint32_t vwc_seen;  // time of the last valid reading
 	float last_ec;
 	uint8_t ec_ok;
 	float ec_sum;       // EC of the day, for the mean
@@ -957,6 +958,7 @@ static bool cs_input(CsZone &z, time_os_t curr_time, IrlCsInput &in) {
 	in.zone_busy = blocked || pd.station_qid[sid] != 0xFF || os.is_running(sid);
 	z.last_vwc = in.vwc;
 	z.vwc_ok = in.vwc_ok;
+	if (in.vwc_ok) z.vwc_seen = in.now_s;
 	z.last_ec = in.ec;
 	z.ec_ok = in.ec_ok;
 	return true;
@@ -1027,7 +1029,15 @@ static uint8_t cs_act_zone(unsigned char sid, CsZone **zone, IrlCsInput &in, boo
 	if (!z) return IRRIG_CS_ACT_NO_ZONE;
 	if (need_enabled && !irr.cs_en) return IRRIG_CS_ACT_OFF;
 	time_os_t now = os.now_tz();
+	float seen_vwc = z->last_vwc;
+	uint32_t seen = z->vwc_seen;
 	if (!cs_input(*z, now, in)) return IRRIG_CS_ACT_NO_ZONE;
+	// a sensor is not readable for a moment while it is being polled: the
+	// reading of the last evaluation still counts for a minute
+	if (!in.vwc_ok && seen && (uint32_t)now - seen <= 60) {
+		in.vwc = seen_vwc; in.vwc_ok = true;
+		z->last_vwc = seen_vwc; z->vwc_ok = 1;
+	}
 	*zone = z;
 	return IRL_CS_ACT_OK;
 }
