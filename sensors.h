@@ -144,6 +144,8 @@ extern "C" {
 
 #define SENSOR_GARDENA_MOISTURE         62  // Gardena soil moisture sensor
 #define SENSOR_GARDENA_TEMPERATURE      63  // Gardena temperature sensor
+
+#define SENSOR_SUBSTRATE_VWC            70  // VWC of a growing medium (peat, coir, rock wool, ...) from a permittivity sensor, see substrate_model.h
  
 #define SENSOR_MQTT                     90  // subscribe to a MQTT server and query a value
 #define SENSOR_REMOTE_JSON              92  // query a remote JSON URL and filter value

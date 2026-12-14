@@ -3508,7 +3508,7 @@ void write_log(unsigned char type, time_os_t curr_time) {
 		#if defined(ARDUINO)
 		dtostrf(flow_last_gpm,5,2,tmp_buffer+strlen(tmp_buffer));
 		#else
-		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE, "%5.2f", flow_last_gpm);
+		snprintf(tmp_buffer+strlen(tmp_buffer), TMP_BUFFER_SIZE-strlen(tmp_buffer), "%5.2f", flow_last_gpm);
 		#endif
 		// metered volume of this run (flow units), 6th field of a station record
 		strcat_P(tmp_buffer, PSTR(","));
