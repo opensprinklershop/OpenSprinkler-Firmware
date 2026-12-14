@@ -54,6 +54,7 @@
 #include "loop_guard.h"
 #include "loop_prof.h"
 #include "eth_w5500.h"
+#include "eth_ch390.h"
 #if defined(ESP32C5)
 #include "esp_chip_info.h"
 #endif
@@ -94,9 +95,11 @@ extern "C" void mbedtls_spiram_allow_internal_reroute(bool enable);
 #if OS_ETH_TOE
 		ArduinoENC28J60lwIP enc28j60(PIN_ETHER_CS);
 		ArduinoWiznet5500lwIP w5500(PIN_ETHER_CS);
+		OSCH390lwIP *ch390 = NULL; // CH390 netif, allocated in start_ether() when detected
 #else
 		ENC28J60lwIP enc28j60(PIN_ETHER_CS); // ENC28J60 lwip for wired Ether
 		Wiznet5500lwIP w5500(PIN_ETHER_CS); // W5500 lwip for wired Ether
+		OSCH390lwIP *ch390 = NULL; // CH390 netif, allocated in start_ether() when detected
 #endif
 		OSEthernet eth;
 		bool useEth = false; // tracks whether we are using WiFi or wired Ether connection
@@ -1098,6 +1101,10 @@ void do_loop()
 	loop_guard_beat();
 	LOOP_PROF_BEGIN();
 	eth_w5500_loop(); // ESP32: executes a pending Ethernet recovery
+#if defined(ESP8266)
+	// CH390: 1 Hz register check; after a MAC re-initialisation the MQTT session is stale.
+	if (eth_ch390_loop()) os.status.req_mqtt_restart = true;
+#endif
 	LOOP_PROF_MARK(LPS_ETH);
 
 	#if defined(ARDUINOOTA)
@@ -3826,7 +3833,7 @@ static void check_network() {
 					// Link up but the gateway does not answer: typical W5500 PHY hang
 					// (link LED on, no traffic, no ARP replies). Recover the chip right
 					// away; the reboot below stays as the last resort.
-					if (useEth && eth.isW5500 && eth_w5500_link_up()) eth_w5500_recover();
+					if (useEth && eth.canRecover() && eth_w5500_link_up()) eth_w5500_recover();
 #endif
 				}
 				else os.status.network_fails=0;
@@ -3851,7 +3858,7 @@ static void check_network() {
 			// has no reset line and a reboot alone does not reset the PHY;
 			// ESP32: esp_eth stop/start). With the link really down (cable)
 			// there is nothing to recover.
-			if (eth.isW5500 && eth_w5500_link_up()) eth_w5500_recover();
+			if (eth.canRecover() && eth_w5500_link_up()) eth_w5500_recover();
 			if (os.status.network_fails >= 3) {
 				os.nvdata.reboot_cause = REBOOT_CAUSE_NETWORK_FAIL;
 				os.status.safe_reboot = 1;

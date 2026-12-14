@@ -124,6 +124,7 @@ bool w5500_wait_link(uint32_t timeout_ms, uint8_t *cfg_out) {
 } // namespace
 
 bool eth_w5500_link_up() {
+	if (!eth.isW5500) return false; // never talk W5500 SPI to a CH390/ENC28J60
 	pinMode(PIN_ETHER_CS, OUTPUT);
 	return (w5500_read(W5500_BLOCK_CREG, W5500_PHYCFGR) & PHYCFGR_LNK) != 0;
 }
@@ -218,6 +219,7 @@ void eth_w5500_loop() {}
 
 #if defined(ENABLE_DEBUG)
 void eth_w5500_test_linkdown(uint32_t ms) {
+	if (!eth.isW5500) return;
 	// Diagnostic only (debug builds): PHY power-down with the system running,
 	// so lwIP keeps transmitting into a dead link. Proves that the patched
 	// Wiznet5500::sendFrame() (lib/lwIP_w5500) times out instead of hanging.

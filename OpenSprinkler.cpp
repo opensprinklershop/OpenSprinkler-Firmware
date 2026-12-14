@@ -29,6 +29,7 @@
 #include "program.h"
 #include "ArduinoJson.hpp"
 #include "eth_w5500.h"
+#include "eth_ch390.h"
 #include "psram_utils.h"
 #include "sunrise.h"
 #include "ieee802154_config.h"
@@ -834,6 +835,27 @@ bool init_W5500(boolean initSPI) {
 	return true;
 }
 
+/** Detect a WCH CH390 (pin compatible successor of the W5500 module) by its
+ *  read-only vendor/product ID and allocate its netif. Safe on a W5500 or an
+ *  empty bus; restores the 20 MHz bus clock for the following W5500 probe
+ *  (ESP8266 endTransaction() keeps the 1 MHz probe clock otherwise). */
+bool init_CH390() {
+	DEBUG_PRINTLN(F("detect existence of CH390"));
+	SPI.begin();
+	if (!eth_ch390_probe(SPI, PIN_ETHER_CS)) {
+		SPI.setBitOrder(MSBFIRST);
+		SPI.setDataMode(SPI_MODE0);
+		SPI.setFrequency(20000000);
+		return false;
+	}
+	if (!ch390) ch390 = new OSCH390lwIP(PIN_ETHER_CS);
+	if (!ch390) return false;
+	eth.isW5500 = false;
+	eth.isCH390 = true;
+	DEBUG_PRINTLN(F("found CH390"));
+	return true;
+}
+
 bool init_ENC28J60() {
 		/* this is copied from enc28j60.cpp geterevid
 		 * check to see if the hardware revision number if expected
@@ -1014,18 +1036,18 @@ byte OpenSprinkler::start_ether() {
 
 	// os 3.2 uses enc28j60 and 3.3 uses w5500
 	#if defined(ESP8266)
+	// A CH390 module is pin compatible with the W5500 one and is identified
+	// first (read-only ID check), on OS 3.2 after the on-board ENC28J60.
+	eth.isCH390 = false;
 	if (hw_rev==2) {
-		if (!init_ENC28J60() && !init_W5500(false))
+		if (!init_ENC28J60() && !init_CH390() && !init_W5500(false))
 			return 0;
 	} else {
-		if (!init_W5500(true))
+		if (!init_CH390() && !init_W5500(true))
 			return 0;
 	}
-#if OS_ETH_TOE
-	DEBUG_PRINTLN(eth.isW5500 ? F("[ETH-TOE] W5500 Hardware TCP/IP (TOE) Mode enabled") : F("[ETH-TOE] ENC28J60 Emulation Mode enabled"));
-#else
-	DEBUG_PRINTLN(eth.isW5500 ? F("W5500 Ethernet-compatible mode enabled") : F("ENC28J60 Ethernet-compatible mode enabled"));
-#endif
+	DEBUG_PRINT(F("[ETH] controller: "));
+	DEBUG_PRINTLN(eth.controllerName());
 	#else
 	Network.onEvent(etherOnEvent);
 
@@ -1076,6 +1098,21 @@ byte OpenSprinkler::start_ether() {
 	w5500_spi_diag();
 #endif
 
+	// A CH390 module (pin compatible with the W5500 one) is identified by its
+	// read-only vendor/product ID; everything else takes the W5500 path below.
+	eth.isCH390 = eth_ch390_probe(SPI2_HOST, PIN_ETHER_CS, OS_SPI_SCK, OS_SPI_MISO, OS_SPI_MOSI);
+	eth.isW5500 = !eth.isCH390;
+	if (eth.isCH390) {
+		DEBUG_PRINTLN(F("[ETH] CH390 detected, starting esp_eth driver at 10 MHz"));
+		if (!eth.beginCH390(PIN_ETHER_CS, PIN_ETHER_IRQ, PIN_ETHER_RESET, SPI2_HOST, OS_SPI_SCK, OS_SPI_MISO, OS_SPI_MOSI)) {
+			DEBUG_PRINTLN(F("ERROR: CH390 driver start failed"));
+			eth.isCH390 = false;
+			eth.isW5500 = true;
+			WiFi.mode(save_mode); // restore WiFi mode on failure
+			return 0;
+		}
+		DEBUG_PRINTLN(F("CH390 initialized successfully (SPI2_HOST shared bus)"));
+	} else {
 	// Some W5500 modules fail to negotiate link reliably with
 	// the switch. Force a fixed 100BASE-TX full-duplex mode before begin() so the
 	// PHY can still bring the link up when auto-negotiation is flaky.
@@ -1090,6 +1127,7 @@ byte OpenSprinkler::start_ether() {
 		return 0;
 	}
 	DEBUG_PRINTLN(F("W5500 initialized successfully (SPI2_HOST shared bus)"));
+	} // W5500
 #if defined(ESP32C5)
 	delay(250); // Settle delay to avoid brownout/startup issues on ESP32-C5
 #endif
@@ -1131,12 +1169,14 @@ byte OpenSprinkler::start_ether() {
 
 	lcd_print_line_clear_pgm(PSTR("Start wired link"), 1);
 	#if defined(ESP8266)
+	if (eth.isCH390) lcd_print_line_clear_pgm(PSTR("  [ch390]    "), 2); else
 #if OS_ETH_TOE
 	lcd_print_line_clear_pgm(eth.isW5500 ? PSTR(" [w5500-toe] ") : PSTR(" [enc-emul] "), 2);
 #else
 	lcd_print_line_clear_pgm(eth.isW5500 ? PSTR("  [w5500]    ") : PSTR(" [enc28j60]  "), 2);
 #endif
 	#else
+	if (eth.isCH390) lcd_print_line_clear_pgm(PSTR("  [ch390]    "), 2); else
 #if OS_ETH_TOE
 	lcd_print_line_clear_pgm(PSTR(" [w5500-toe] "), 2);
 #else
