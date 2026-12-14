@@ -108,6 +108,29 @@ int UsbRs485Sensor::setAddressFrom(uint8_t fromAddress, uint8_t newAddress) {
   return HTTP_RQT_NOT_RECEIVED;
 }
 
+int UsbRs485Sensor::findAddress(uint8_t fromAddress, uint8_t *address) {
+  if (!address || !rs485_from_address_ok(fromAddress))
+    return HTTP_RQT_NOT_RECEIVED;
+  int device = this->port;
+  if (device >= MAX_RS485_DEVICES || !modbusDevs[device])
+    return HTTP_RQT_NOT_RECEIVED;
+
+  uint8_t request[10];
+  rs485_find_request(request, fromAddress);
+  if (modbus_send_raw_request(modbusDevs[device], request, 6) > 0) {
+    uint8_t response[MODBUS_RTU_MAX_ADU_LENGTH];
+    // libmodbus checks the CRC; a garbled frame comes back as an error
+    int len = modbus_receive_confirmation(modbusDevs[device], response);
+    modbus_flush(modbusDevs[device]);
+    uint8_t a = rs485_find_reply_address(response, len, fromAddress);
+    if (a) {
+      *address = a;
+      return HTTP_RQT_SUCCESS;
+    }
+  }
+  return HTTP_RQT_NOT_RECEIVED;
+}
+
 /**
  * @brief Send RS485 command to device
  *

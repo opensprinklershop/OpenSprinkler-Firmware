@@ -580,6 +580,51 @@ int RS485I2CSensor::setAddressFrom(uint8_t from_address, uint8_t new_address) {
   return HTTP_RQT_SUCCESS;
 }
 
+int RS485I2CSensor::findAddress(uint8_t from_address, uint8_t *address) {
+  if (i2c_rs485_addr == 0) {
+    sensor_rs485_i2c_init();
+  }
+  if (!(get_asb_detected_boards() & ASB_I2C_RS485) || !address || !rs485_from_address_ok(from_address))
+    return HTTP_RQT_NOT_RECEIVED;
+
+  // same bus handling as setAddressFrom(): take the bus over, the interrupted
+  // sensor repeats its read afterwards
+  bool preempted = active_i2c_RS485 > 0 && active_i2c_RS485 != (int)nr;
+  active_i2c_RS485 = nr;
+  active_i2c_RS485_mode = 0;
+  init_SC16IS752(9600, 0, 1);
+  set_rs485_power(true);
+  delay(preempted ? 1300 : 1100);
+  writeSC16Register(REG_MCR, 0x03);
+
+  uint8_t request[8];
+  rs485_find_request(request, from_address);
+  uint16_t crc = CRC16(request, 6);
+  request[6] = lowByte(crc);
+  request[7] = highByte(crc);
+
+  uint8_t response[8];
+  int len = 0;
+  for (uint8_t attempt = 0; attempt < 2 && len == 0; attempt++) {
+    if (attempt) delay(300);
+    writeSC16Register(REG_FCR, 0x07);
+    UART_sendBytes(request, 8);
+    uint32_t start = millis();
+    while (!UART_available() && millis() - start < 1000) delay(10);
+    len = UART_readBytes(response, 7, 250);
+  }
+
+  active_i2c_RS485 = 0;
+  active_i2c_RS485_mode = 0;
+
+  if (len != 7 || response[5] != lowByte(CRC16(response, 5)) || response[6] != highByte(CRC16(response, 5)))
+    return HTTP_RQT_NOT_RECEIVED;
+  uint8_t a = rs485_find_reply_address(response, len, from_address);
+  if (!a) return HTTP_RQT_NOT_RECEIVED;
+  *address = a;
+  return HTTP_RQT_SUCCESS;
+}
+
 // class-level helper
 int RS485I2CSensor::sendCommand(uint8_t address, uint16_t reg, uint16_t data, bool isbit) {
   if (i2c_rs485_addr == 0) {

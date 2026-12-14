@@ -639,6 +639,7 @@ void sensor_mqtt_unsubscribe(uint nr, uint type, const char *urlstr);
 
 // Set Sensor Address for SMT100:
 int set_sensor_address(SensorBase *sensor, uint8_t new_address, uint8_t from_address = 253);
+int find_sensor_address(SensorBase *sensor, uint8_t from_address, uint8_t *address);
 
 // Calc watering adjustment:
 int prog_adjust_define(ArduinoJson::JsonVariantConst json, bool save = true);

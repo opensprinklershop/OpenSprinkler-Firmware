@@ -4582,6 +4582,11 @@ void server_sensor_config(OTF_PARAMS_DEF)
  *       Truebner sensor on the bus takes the new address, so only one sensor
  *       may be connected. 1..247: current address of the sensor, only that
  *       sensor changes (I2C-RS485 and USB-RS485 interfaces).
+ *
+ * Reading the stored address: /sa?pw=xxx&nr=x&find=1[&from=x]
+ * Reply {"result":1,"addr":x}. Without from the request is a broadcast (only
+ * one sensor may be connected; several answering at once give result 16).
+ * With from the reply tells whether a sensor answers at that address.
  */
 void server_set_sensor_address(OTF_PARAMS_DEF) {
 	if(!process_password(OTF_PARAMS)) return;
@@ -4591,6 +4596,20 @@ void server_set_sensor_address(OTF_PARAMS_DEF) {
 	if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("nr"), true))
 		handle_return(HTML_DATA_MISSING);
 	uint nr = strtoul(tmp_buffer, NULL, 0); // Sensor nr
+
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("find"), true) && atoi(tmp_buffer) > 0) {
+		uint ffrom = RS485_ADDR_BROADCAST;
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("from"), true))
+			ffrom = strtoul(tmp_buffer, NULL, 0);
+		if (!rs485_from_address_ok(ffrom)) handle_return(HTML_DATA_OUTOFBOUND);
+		uint8_t addr = 0;
+		if (find_sensor_address(sensor_by_nr(nr), ffrom, &addr) != HTTP_RQT_SUCCESS)
+			handle_return(HTML_DATA_MISSING);
+		rewind_ether_buffer();
+		print_header(OTF_PARAMS);
+		bfill.emit_p(PSTR("{\"result\":1,\"addr\":$D}"), (int)addr);
+		handle_return(HTML_OK);
+	}
 
 	if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("id"), true))
 		handle_return(HTML_DATA_MISSING);
