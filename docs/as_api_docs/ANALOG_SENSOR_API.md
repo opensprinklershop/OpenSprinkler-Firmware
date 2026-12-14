@@ -327,14 +327,17 @@ Not all endpoints and sensor types are available on every hardware platform. The
 **Endpoint:** `/sa`  
 **Command:** `sa`  
 **HTTP Method:** GET  
-**Description:** Helper function to set the Modbus address of an RS485 sensor.
+**Description:** Sets the Modbus address of a Truebner RS485 sensor (SMT100, TH100). The sensor must exist in the sensor list (`nr`); on success its `id` becomes the new address and is saved. The call takes 1.5 to 5 seconds.
+
+Without `from` the request goes to the Truebner broadcast address 253, which every Truebner sensor on the bus obeys: **only one sensor may be connected**, otherwise all of them take the same address. With `from` the request goes to the current address of the sensor, so only that sensor changes and other sensors may stay connected. The new address must not be used by another sensor on the bus.
 
 #### Request Parameters
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `pw` | string | Yes | Password |
 | `nr` | integer | Yes | Sensor number |
-| `id` | integer | Yes | New Modbus ID to assign |
+| `id` | integer | Yes | New Modbus address (1..247) |
+| `from` | integer | No | Address the request is sent to: current address of the sensor (1..247) or 253 (broadcast, default). Firmware 2.4.0(231) and later; supported on the I2C-RS485 and USB-RS485 interfaces |
 
 #### Response
 ```json
@@ -342,6 +345,9 @@ Not all endpoints and sensor types are available on every hardware platform. The
   "result": 1
 }
 ```
+`result` 16: the sensor did not answer (wrong current address, not connected) or the sensor number is unknown. `result` 17: `from` or `id` out of range (with `from` given, `id` must be 1..247). Firmware that knows `from` answers `/sa?nr=0&id=1&from=999` with 17 without touching the bus, older firmware with 16; older firmware ignores `from` and broadcasts.
+
+When the echo of the sensor is lost, the firmware asks the new address for a reading and reports success if a sensor answers there. While the address is changed a reading of another sensor on the same bus is interrupted and repeated afterwards.
 
 ---
 
