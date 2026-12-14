@@ -35,6 +35,9 @@
 #include "main.h"
 #include "utils.h"
 #include "irrigation_logic.h"
+#if defined(ESP32)
+#include <esp_heap_caps.h>
+#endif
 
 using ArduinoJson::JsonDocument;
 using ArduinoJson::JsonObject;
@@ -508,7 +511,14 @@ static void cs_alloc_traces() {
 			free(z.tr);
 			z.tr = NULL;
 		} else if (!z.tr) {
-			z.tr = (CsTrace*)calloc(1, sizeof(CsTrace)); // NULL is fine: the zone works without a trace
+#if defined(ESP32)
+			// the internal heap is scarce: the course of the day belongs into the PSRAM
+			z.tr = (CsTrace*)heap_caps_calloc(1, sizeof(CsTrace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			if (!z.tr && freeMemory() > 32768) z.tr = (CsTrace*)calloc(1, sizeof(CsTrace));
+#else
+			z.tr = (CsTrace*)calloc(1, sizeof(CsTrace));
+#endif
+			// NULL is fine: the zone works without a course of the day
 		}
 	}
 }
