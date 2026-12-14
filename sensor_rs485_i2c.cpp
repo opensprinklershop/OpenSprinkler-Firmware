@@ -497,69 +497,79 @@ int RS485I2CSensor::setAddressFrom(uint8_t from_address, uint8_t new_address) {
   if (i2c_rs485_addr == 0) {
     sensor_rs485_i2c_init();
   }
-  if (!(get_asb_detected_boards() & ASB_I2C_RS485)) 
+  if (!(get_asb_detected_boards() & ASB_I2C_RS485))
     return HTTP_RQT_NOT_RECEIVED;
 
   if (!rs485_new_address_ok(new_address) || !rs485_from_address_ok(from_address))
     return HTTP_RQT_CONNECT_ERR;
 
-  // DEBUG_PRINTF(F("set_sensor_address_i2c_rs485: %d %s\n"), nr, name)
-  
-  if (active_i2c_RS485 > 0 && active_i2c_RS485 != (int)nr) {
-    // setAddress is a one-shot HTTP action (no repeat_read loop): wait bounded
-    // for the shared RS485 bus to free up instead of silently dropping the request.
-    uint32_t bus_wait = millis();
-    while (active_i2c_RS485 > 0 && active_i2c_RS485 != (int)nr) {
-      SensorBase *t = sensor_by_nr(active_i2c_RS485);
-      if (!t || !t->flags.enable) {
-        active_i2c_RS485 = 0; //stale holder, breakout
-        break;
-      }
-      if (millis() - bus_wait > 2000) {
-        DEBUG_PRINTLN(F("i2c_rs485: setAddress bus busy, aborting"));
-        return HTTP_RQT_NOT_RECEIVED;
-      }
-      delay(10);
-    }
-  }
+  // read() of the sensors is a state machine driven by the main loop and keeps
+  // the bus over many loop passes (power-up, request, up to four repeats).
+  // This is a one-shot HTTP action running inside the main loop, so waiting
+  // here would never let that read finish: take the bus over instead. The
+  // interrupted sensor finds the bus taken, falls back to "pending" and starts
+  // its read from the beginning once the bus is free again.
+  bool preempted = active_i2c_RS485 > 0 && active_i2c_RS485 != (int)nr;
   active_i2c_RS485 = nr; // claim the bus for the duration of this operation
+  active_i2c_RS485_mode = 0;
 
   // Init chip
   init_SC16IS752(9600, 0, 1); //Truebner default: 9600, 1 stopbit, even parity
-  active_i2c_RS485_mode = 0;
 
-  // Switch power on
-  set_rs485_power(true); delay(10);
-  writeSC16Register(REG_FCR, 0x07); // FIFO Enable (FCR): Enable FIFOs, Reset TX/RX FIFO (0x07)
+  // Switch power on. Between reads the sensor supply is off and the sensor
+  // needs about a second to boot, the same time read() gives it. After a
+  // preempted read a reply may still be on its way: let it pass as well.
+  set_rs485_power(true);
+  delay(preempted ? 1300 : 1100);
   writeSC16Register(REG_MCR, 0x03); // Enable RTS and Auto RTS/CTS
 
-  // DEBUG_PRINT(F("i2c_rs485: Send Request:"));
   uint8_t request[8];
   // to the current address: only that sensor; to 253: every Truebner sensor on the bus
   rs485_set_address_request(request, from_address, new_address);
   uint16_t crc = CRC16(request, 6);
   request[6] = lowByte(crc); // CRC Low Byte
   request[7] = highByte(crc); // CRC High Byte
-  for (int i = 0; i < 8; i++) {
-    // DEBUG_PRINTF(F(" %02x"), request[i]);
-  }
-  // DEBUG_PRINTLN();
 
-  UART_sendBytes(request, 8);
-  delay(10);
   uint8_t response[8];
-  int len = UART_readBytes(response, 8, 100); // timeout 100ms
-  // for (int i = 0; i < len; i++) {
-  //   DEBUG_PRINTF(F(" %02x"), response[i]);
-  // }
-  // DEBUG_PRINTLN();
+  int len = 0;
+  // A second try only when nothing came back at all: the sensor then did not
+  // get the request. After any reply the address may have changed already.
+  for (uint8_t attempt = 0; attempt < 2 && len == 0; attempt++) {
+    if (attempt) delay(300);
+    writeSC16Register(REG_FCR, 0x07); // FIFO Enable (FCR): Enable FIFOs, Reset TX/RX FIFO (0x07)
+    UART_sendBytes(request, 8);
+    delay(10);
+    len = UART_readBytes(response, 8, 250);
+  }
+
+  // Validate response (echo of address, func code, reg high/low)
+  bool ok = rs485_set_address_reply_ok(response, len, from_address);
+  if (!ok) {
+    // The echo can get lost although the sensor took the new address. Ask the
+    // new address for a reading: the caller made sure no other sensor uses it,
+    // so an answer from there means the change happened.
+    uint8_t probe[8];
+    rs485_probe_request(probe, new_address);
+    crc = CRC16(probe, 6);
+    probe[6] = lowByte(crc);
+    probe[7] = highByte(crc);
+    delay(300);
+    writeSC16Register(REG_FCR, 0x07);
+    UART_sendBytes(probe, 8);
+    // a reading takes longer than the echo of a write: read() allows 2 s
+    uint32_t probe_start = millis();
+    while (!UART_available() && millis() - probe_start < 2000) delay(10);
+    uint8_t answer[8];
+    int alen = UART_readBytes(answer, 7, 250);
+    ok = rs485_probe_reply_ok(answer, alen, new_address) &&
+         answer[5] == lowByte(CRC16(answer, 5)) && answer[6] == highByte(CRC16(answer, 5));
+  }
 
   // Do not turn off RS485 power
   active_i2c_RS485 = 0;      // release the shared bus
   active_i2c_RS485_mode = 0;
 
-  // Validate response (echo of address, func code, reg high/low)
-  if (!rs485_set_address_reply_ok(response, len, from_address)) {
+  if (!ok) {
     DEBUG_PRINTLN(F("i2c_rs485: setAddress response invalid"));
     return HTTP_RQT_NOT_RECEIVED;
   }

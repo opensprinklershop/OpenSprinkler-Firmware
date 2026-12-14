@@ -46,6 +46,18 @@ int main() {
 	const uint8_t wrongreg[8] = { 1, 0x06, 0x00, 0x05, 0x00, 5, 0, 0 };
 	CHECK(!rs485_set_address_reply_ok(wrongreg, 8, 1));
 
+	// probe of the new address after a lost echo
+	rs485_probe_request(req, 5);
+	const uint8_t probe[6] = { 5, 0x03, 0x00, 0x00, 0x00, 0x01 };
+	CHECK(memcmp(req, probe, 6) == 0);
+	const uint8_t ans[7] = { 5, 0x03, 0x02, 0x27, 0x10, 0, 0 };
+	CHECK(rs485_probe_reply_ok(ans, 7, 5));
+	CHECK(!rs485_probe_reply_ok(ans, 7, 1));      // answer from another address
+	CHECK(!rs485_probe_reply_ok(ans, 6, 5));      // incomplete
+	CHECK(!rs485_probe_reply_ok(ans, 0, 5));      // nobody there
+	const uint8_t ansexc[7] = { 5, 0x83, 0x02, 0, 0, 0, 0 };
+	CHECK(!rs485_probe_reply_ok(ansexc, 7, 5));
+
 	printf("%d checks, %d failed\n", g_run, g_fail);
 	return g_fail ? 1 : 0;
 }

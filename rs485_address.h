@@ -51,4 +51,21 @@ static inline bool rs485_set_address_reply_ok(const uint8_t *response, int len, 
 	return len >= 6 && response[0] == from_address && response[1] == 0x06 && response[2] == 0x00 && response[3] == 0x04;
 }
 
+/** Fills the 6 bytes of "read holding register 0" (temperature), a request
+ *  every Truebner sensor answers. Used to find out whether a sensor listens
+ *  at an address. */
+static inline void rs485_probe_request(uint8_t *request, uint8_t address) {
+	request[0] = address;
+	request[1] = 0x03; // read holding registers
+	request[2] = 0x00;
+	request[3] = 0x00; // register 0
+	request[4] = 0x00;
+	request[5] = 0x01; // one register
+}
+
+/** Reply to rs485_probe_request: address, function, two data bytes (CRC is checked by the caller). */
+static inline bool rs485_probe_reply_ok(const uint8_t *response, int len, uint8_t address) {
+	return len == 7 && response[0] == address && response[1] == 0x03 && response[2] == 0x02;
+}
+
 #endif // _RS485_ADDRESS_H
