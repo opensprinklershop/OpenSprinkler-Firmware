@@ -720,9 +720,15 @@ void update_flow_value() {
   float v = lpm * 0.6f + 0.5f;
   uint16_t value = v > 65534.0f ? 65534 : (uint16_t)v;
   if (value == flow_last_reported) return;
+  esp_matter::lock::status_t lock_status = esp_matter::lock::chip_stack_lock(pdMS_TO_TICKS(100));
+  if (lock_status == esp_matter::lock::FAILED) {
+    DEBUG_PRINTLN(F("[Matter] Flow update skipped: CHIP lock timeout"));
+    return;  // flow_last_reported unchanged: retried on the next 10 s tick
+  }
   esp_matter_attr_val_t val = esp_matter_nullable_uint16(nullable<uint16_t>(value));
   esp_matter::attribute::update(flow_endpoint_id, chip::app::Clusters::FlowMeasurement::Id,
     chip::app::Clusters::FlowMeasurement::Attributes::MeasuredValue::Id, &val);
+  if (lock_status == esp_matter::lock::SUCCESS) esp_matter::lock::chip_stack_unlock();
   flow_last_reported = value;
 }
 

@@ -2701,7 +2701,7 @@ void server_json_log(OTF_PARAMS_DEF) {
 		int hist = atoi(tmp_buffer);
 		if (hist< 0 || hist > 365) handle_return(HTML_DATA_OUTOFBOUND);
 		end = os.now_tz() / 86400L;
-		start = end - hist;
+		start = (end > (unsigned int)hist) ? end - hist : 0;  // clock not set yet: no unsigned wrap-around
 	}
 	else
 	{
@@ -8300,7 +8300,7 @@ void server_flow_stats(OTF_PARAMS_DEF) {
 		int hist = atoi(tmp_buffer);
 		if (hist < 0 || hist > 365) handle_return(HTML_DATA_OUTOFBOUND);
 		end = os.now_tz() / 86400L;
-		start = end - hist;
+		start = (end > (unsigned int)hist) ? end - hist : 0;  // clock not set yet: no unsigned wrap-around
 	} else {
 		if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("start"), true)) handle_return(HTML_DATA_MISSING);
 		start = strtoul(tmp_buffer, NULL, 0) / 86400L;
