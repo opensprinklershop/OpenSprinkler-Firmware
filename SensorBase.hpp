@@ -155,6 +155,33 @@ public:
   virtual int setAddress(uint8_t newAddress) { (void)newAddress; return HTTP_RQT_NOT_RECEIVED; }
 
   /**
+   * @brief Set device address by a request to a given address
+   * @param fromAddress Address the request goes to: the current address of the
+   *        sensor (only that sensor changes) or 253 (broadcast: every Truebner
+   *        sensor on the bus takes the new address)
+   * @param newAddress New device address
+   * @return HTTP_RQT_SUCCESS on success, HTTP_RQT_NOT_RECEIVED if the sensor did
+   *         not answer or the interface cannot address a single sensor
+   */
+  virtual int setAddressFrom(uint8_t fromAddress, uint8_t newAddress) {
+    if (fromAddress == 253) return setAddress(newAddress);
+    return HTTP_RQT_NOT_RECEIVED;
+  }
+
+  /**
+   * @brief Read the address a sensor has stored
+   * @param fromAddress Address the request goes to: 253 (broadcast, only one
+   *        sensor may be connected) or a unit address (is a sensor there?)
+   * @param address Receives the stored address (1..247)
+   * @return HTTP_RQT_SUCCESS on a clean answer, HTTP_RQT_NOT_RECEIVED otherwise
+   *         (no sensor, several sensors answering at once, interface without support)
+   */
+  virtual int findAddress(uint8_t fromAddress, uint8_t *address) {
+    (void)fromAddress; (void)address;
+    return HTTP_RQT_NOT_RECEIVED;
+  }
+
+  /**
    * @brief Emit JSON representation to BufferFiller (for HTTP response)
    * @param bfill Output buffer
    * @note Derived classes override to include type-specific fields

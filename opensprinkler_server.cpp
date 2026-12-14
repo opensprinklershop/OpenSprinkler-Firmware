@@ -51,6 +51,7 @@ static void emit_monthly_water_backup_json(T &bfill) {
 #include <esp_heap_caps.h>
 #endif
 #include "sensors.h"
+#include "rs485_address.h"
 #include "sensor_compat.h"
 #include "osinfluxdb.h"
 #include "ArduinoJson.hpp"
@@ -4573,8 +4574,19 @@ void server_sensor_config(OTF_PARAMS_DEF)
 
 /**
  * sa
- * Modus RS485 Sensor set address help function
- * {"nr":1,"id":1}
+ * Modbus RS485 sensor: set the address of a Truebner sensor (SMT100, TH100)
+ * Command: /sa?pw=xxx&nr=x&id=x[&from=x]
+ *
+ * nr: sensor number, id: new address (1..247)
+ * from: address the request is sent to. Omitted or 253: broadcast, every
+ *       Truebner sensor on the bus takes the new address, so only one sensor
+ *       may be connected. 1..247: current address of the sensor, only that
+ *       sensor changes (I2C-RS485 and USB-RS485 interfaces).
+ *
+ * Reading the stored address: /sa?pw=xxx&nr=x&find=1[&from=x]
+ * Reply {"result":1,"addr":x}. Without from the request is a broadcast (only
+ * one sensor may be connected; several answering at once give result 16).
+ * With from the reply tells whether a sensor answers at that address.
  */
 void server_set_sensor_address(OTF_PARAMS_DEF) {
 	if(!process_password(OTF_PARAMS)) return;
@@ -4585,11 +4597,34 @@ void server_set_sensor_address(OTF_PARAMS_DEF) {
 		handle_return(HTML_DATA_MISSING);
 	uint nr = strtoul(tmp_buffer, NULL, 0); // Sensor nr
 
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("find"), true) && atoi(tmp_buffer) > 0) {
+		uint ffrom = RS485_ADDR_BROADCAST;
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("from"), true))
+			ffrom = strtoul(tmp_buffer, NULL, 0);
+		if (!rs485_from_address_ok(ffrom)) handle_return(HTML_DATA_OUTOFBOUND);
+		uint8_t addr = 0;
+		if (find_sensor_address(sensor_by_nr(nr), (uint8_t)ffrom, &addr) != HTTP_RQT_SUCCESS)
+			handle_return(HTML_DATA_MISSING);
+		rewind_ether_buffer();
+		print_header(OTF_PARAMS);
+		bfill.emit_p(PSTR("{\"result\":1,\"addr\":$D}"), (int)addr);
+		handle_return(HTML_OK);
+	}
+
 	if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("id"), true))
 		handle_return(HTML_DATA_MISSING);
 	uint id = strtoul(tmp_buffer, NULL, 0); // Sensor modbus id
 
-	int ret = set_sensor_address(sensor_by_nr(nr), id);
+	uint from = RS485_ADDR_BROADCAST;
+	bool has_from = findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("from"), true);
+	if (has_from) from = strtoul(tmp_buffer, NULL, 0);
+	// checked before the sensor is looked up: with from=999 a client finds out
+	// whether the firmware knows the parameter, without touching the bus
+	if (!rs485_from_address_ok(from)) handle_return(HTML_DATA_OUTOFBOUND);
+	// always: the address travels on as one byte, so 999 would arrive as 231
+	if (!rs485_new_address_ok(id)) handle_return(HTML_DATA_OUTOFBOUND);
+
+	int ret = set_sensor_address(sensor_by_nr(nr), (uint8_t)id, (uint8_t)from);
 	ret = ret == HTTP_RQT_SUCCESS?HTML_SUCCESS:HTML_DATA_MISSING;
 	handle_return(ret);
 }

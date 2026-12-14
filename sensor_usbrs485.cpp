@@ -24,6 +24,7 @@
 #if defined(OSPI)
 
 #include "sensor_usbrs485.h"
+#include "rs485_address.h"
 #include "OpenSprinkler.h"
 #include "sensors.h"
 #include <modbus/modbus.h>
@@ -78,6 +79,12 @@ int UsbRs485Sensor::read(unsigned long time) {
  * @return int HTTP_RQT_* status code
  */
 int UsbRs485Sensor::setAddress(uint8_t newAddress) {
+  return setAddressFrom(RS485_ADDR_BROADCAST, newAddress);
+}
+
+int UsbRs485Sensor::setAddressFrom(uint8_t fromAddress, uint8_t newAddress) {
+  if (!rs485_new_address_ok(newAddress) || !rs485_from_address_ok(fromAddress))
+    return HTTP_RQT_NOT_RECEIVED;
   // DEBUG_PRINTLN(F("UsbRs485Sensor::setAddress"));
   
   int device = this->port;
@@ -85,20 +92,39 @@ int UsbRs485Sensor::setAddress(uint8_t newAddress) {
     return HTTP_RQT_NOT_RECEIVED;
 
   uint8_t request[10];
-  request[0] = 0xFD; // 253=Truebner Broadcast
-  request[1] = 0x06; // Write
-  request[2] = 0x00;
-  request[3] = 0x04; // Register address
-  request[4] = 0x00;
-  request[5] = newAddress;
+  // to the current address: only that sensor; to 253: every Truebner sensor on the bus
+  rs485_set_address_request(request, fromAddress, newAddress);
   
   if (modbus_send_raw_request(modbusDevs[device], request, 6) > 0) {
     uint8_t response[MODBUS_RTU_MAX_ADU_LENGTH];
     int len = modbus_receive_confirmation(modbusDevs[device], response);
     modbus_flush(modbusDevs[device]);
-    if (len >= 6 && response[0] == 253 && response[1] == 0x06) {
+    if (rs485_set_address_reply_ok(response, len, fromAddress)) {
       this->id = newAddress;
       sensor_save();
+      return HTTP_RQT_SUCCESS;
+    }
+  }
+  return HTTP_RQT_NOT_RECEIVED;
+}
+
+int UsbRs485Sensor::findAddress(uint8_t fromAddress, uint8_t *address) {
+  if (!address || !rs485_from_address_ok(fromAddress))
+    return HTTP_RQT_NOT_RECEIVED;
+  int device = this->port;
+  if (device >= MAX_RS485_DEVICES || !modbusDevs[device])
+    return HTTP_RQT_NOT_RECEIVED;
+
+  uint8_t request[10];
+  rs485_find_request(request, fromAddress);
+  if (modbus_send_raw_request(modbusDevs[device], request, 6) > 0) {
+    uint8_t response[MODBUS_RTU_MAX_ADU_LENGTH];
+    // libmodbus checks the CRC; a garbled frame comes back as an error
+    int len = modbus_receive_confirmation(modbusDevs[device], response);
+    modbus_flush(modbusDevs[device]);
+    uint8_t a = rs485_find_reply_address(response, len, fromAddress);
+    if (a) {
+      *address = a;
       return HTTP_RQT_SUCCESS;
     }
   }

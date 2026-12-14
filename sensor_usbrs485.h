@@ -68,6 +68,8 @@ public:
    * @return HTTP_RQT_SUCCESS on success, error code on failure
    */
   virtual int setAddress(uint8_t newAddress) override;
+  virtual int setAddressFrom(uint8_t fromAddress, uint8_t newAddress) override;
+  virtual int findAddress(uint8_t fromAddress, uint8_t *address) override;
   
   /**
    * @brief Get measurement unit identifier

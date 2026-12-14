@@ -2518,9 +2518,14 @@ void sensor_update_groups() {
  * @param sensor
  * @return int
  */
-int set_sensor_address(SensorBase *sensor, uint8_t new_address) {
+int set_sensor_address(SensorBase *sensor, uint8_t new_address, uint8_t from_address) {
   if (!sensor) return HTTP_RQT_NOT_RECEIVED;
-  return sensor->setAddress(new_address);
+  return sensor->setAddressFrom(from_address, new_address);
+}
+
+int find_sensor_address(SensorBase *sensor, uint8_t from_address, uint8_t *address) {
+  if (!sensor) return HTTP_RQT_NOT_RECEIVED;
+  return sensor->findAddress(from_address, address);
 }
 
 double calc_linear(ProgSensorAdjust *p, double sensorData) {
