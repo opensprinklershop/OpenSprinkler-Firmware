@@ -4603,7 +4603,7 @@ void server_set_sensor_address(OTF_PARAMS_DEF) {
 			ffrom = strtoul(tmp_buffer, NULL, 0);
 		if (!rs485_from_address_ok(ffrom)) handle_return(HTML_DATA_OUTOFBOUND);
 		uint8_t addr = 0;
-		if (find_sensor_address(sensor_by_nr(nr), ffrom, &addr) != HTTP_RQT_SUCCESS)
+		if (find_sensor_address(sensor_by_nr(nr), (uint8_t)ffrom, &addr) != HTTP_RQT_SUCCESS)
 			handle_return(HTML_DATA_MISSING);
 		rewind_ether_buffer();
 		print_header(OTF_PARAMS);
@@ -4621,9 +4621,10 @@ void server_set_sensor_address(OTF_PARAMS_DEF) {
 	// checked before the sensor is looked up: with from=999 a client finds out
 	// whether the firmware knows the parameter, without touching the bus
 	if (!rs485_from_address_ok(from)) handle_return(HTML_DATA_OUTOFBOUND);
-	if (has_from && !rs485_new_address_ok(id)) handle_return(HTML_DATA_OUTOFBOUND);
+	// always: the address travels on as one byte, so 999 would arrive as 231
+	if (!rs485_new_address_ok(id)) handle_return(HTML_DATA_OUTOFBOUND);
 
-	int ret = set_sensor_address(sensor_by_nr(nr), id, from);
+	int ret = set_sensor_address(sensor_by_nr(nr), (uint8_t)id, (uint8_t)from);
 	ret = ret == HTTP_RQT_SUCCESS?HTML_SUCCESS:HTML_DATA_MISSING;
 	handle_return(ret);
 }
