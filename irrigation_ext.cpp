@@ -570,6 +570,9 @@ static void apply_cs(JsonObjectConst o) {
 				z.st = old[i].st;
 				memcpy(z.hist, old[i].hist, sizeof(z.hist));
 				z.ec_sum = old[i].ec_sum; z.ec_n = old[i].ec_n; z.ec_day = old[i].ec_day;
+				// the last reading stays valid until the next evaluation replaces it
+				z.last_vwc = old[i].last_vwc; z.vwc_ok = old[i].vwc_ok; z.vwc_seen = old[i].vwc_seen;
+				z.last_ec = old[i].last_ec; z.ec_ok = old[i].ec_ok;
 				z.tr = old[i].tr; old[i].tr = NULL;
 				break;
 			}
