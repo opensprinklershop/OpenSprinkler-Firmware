@@ -13,6 +13,12 @@
  *   sub   SubstrateId (0 = mineral soil / Topp, 255 = custom)
  *   edry  custom: permittivity of the dry medium
  *   por   custom: porosity in percent (upper bound of the VWC)
+ *   alpha exponent of the mixing model, 0.05 <= |alpha| <= 1 (0.5 = CRIM)
+ *   tc    1 = water permittivity follows the temperature of tsn, 0 = 20 deg C.
+ *         A configuration without the key keeps the correction (as before).
+ *   cal   calibration points "e:vwc[:t];..." (up to 6), "" = none
+ * Reported in addition: fa / fed / fn = exponent, dry permittivity and number
+ * of calibration points the conversion runs with.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,6 +40,7 @@
 
 #include "sensors.h"
 #include "SensorBase.hpp"
+#include "substrate_model.h"
 
 class SubstrateSensor : public SensorBase {
 public:
@@ -42,8 +49,14 @@ public:
 	uint8_t  sub = 2;     // SubstrateId, default coir
 	float    edry = 1.1f; // custom: dry permittivity
 	float    por = 90.0f; // custom: porosity [%]
+	float    alpha = SUBSTRATE_ALPHA_DEFAULT; // exponent of the mixing model
+	uint8_t  tc = 1;      // temperature correction of the water permittivity
+	uint8_t  n_cal = 0;   // calibration points
+	SubstrateCalPoint cal[SUBSTRATE_CAL_MAX];
+	SubstrateModel model; // derived from the above, see rebuild()
 
-	explicit SubstrateSensor(uint type) : SensorBase(type) {}
+	explicit SubstrateSensor(uint type) : SensorBase(type) { rebuild(); }
+	void rebuild();
 	virtual ~SubstrateSensor() {}
 
 	virtual int read(unsigned long time) override;

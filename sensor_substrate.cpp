@@ -55,7 +55,7 @@ int SubstrateSensor::read(unsigned long time) {
 	}
 
 	last_native_data = (uint32_t)(e * 100.0f + 0.5f); // permittivity * 100
-	last_data = substrate_vwc(e, t, sub, edry, por / 100.0f);
+	last_data = substrate_model_vwc(model, e, t);
 	flags.data_ok = true;
 	return HTTP_RQT_SUCCESS;
 }
@@ -76,6 +76,17 @@ void SubstrateSensor::fromJson(ArduinoJson::JsonVariantConst obj) {
 		float v = obj[F("por")].as<float>();
 		por = (v > 0.0f && v <= 100.0f) ? v : 90.0f;
 	}
+	if (obj.containsKey(F("alpha"))) {
+		float v = obj[F("alpha")].as<float>();
+		alpha = substrate_alpha_ok(v) ? v : SUBSTRATE_ALPHA_DEFAULT;
+	}
+	if (obj.containsKey(F("tc"))) tc = obj[F("tc")].as<unsigned int>() ? 1 : 0;
+	if (obj.containsKey(F("cal"))) n_cal = substrate_cal_parse(obj[F("cal")].as<const char *>(), cal, SUBSTRATE_CAL_MAX);
+	rebuild();
+}
+
+void SubstrateSensor::rebuild() {
+	model = substrate_model_setup(sub, edry, por / 100.0f, alpha, tc != 0, cal, n_cal);
 }
 
 void SubstrateSensor::toJson(ArduinoJson::JsonObject obj) const {
@@ -85,4 +96,20 @@ void SubstrateSensor::toJson(ArduinoJson::JsonObject obj) const {
 	obj[F("sub")] = sub;
 	obj[F("edry")] = edry;
 	obj[F("por")] = por;
+	obj[F("alpha")] = alpha;
+	obj[F("tc")] = tc;
+	char buf[SUBSTRATE_CAL_MAX * 24 + 1];
+	size_t pos = 0;
+	buf[0] = 0;
+	for (uint8_t i = 0; i < n_cal && pos < sizeof(buf) - 24; i++) {
+		if (isnan(cal[i].t))
+			pos += snprintf(buf + pos, sizeof(buf) - pos, "%s%.2f:%.1f", i ? ";" : "", (double)cal[i].e, (double)cal[i].vwc);
+		else
+			pos += snprintf(buf + pos, sizeof(buf) - pos, "%s%.2f:%.1f:%.1f", i ? ";" : "", (double)cal[i].e, (double)cal[i].vwc, (double)cal[i].t);
+	}
+	obj[F("cal")] = String(buf);
+	// what the conversion runs with (read only)
+	obj[F("fa")] = model.alpha;
+	obj[F("fed")] = model.e_dry;
+	obj[F("fn")] = model.n_used;
 }

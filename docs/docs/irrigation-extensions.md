@@ -230,6 +230,11 @@ Setup in the app (add sensor):
 | `sub` | 2 | substrate: 0 mineral soil (factory calibration), 1 peat, 2 coco coir, 3 bark, 4 perlite, 5 rock wool, 6 living soil, 7 grow soil, 8 potting soil, 9 sand, 10 pumice, 11 expanded clay, 255 custom |
 | `edry` | 1.1 | `sub=255` only: permittivity of the dry medium |
 | `por` | 90 | `sub=255` only: porosity in %, upper bound of the VWC |
+| `alpha` | 0.5 | exponent α of the mixing model, 0.05 ≤ \|α\| ≤ 1. 0.5 = CRIM, 0.33 = Looyenga |
+| `tc` | 1 | 1 = the permittivity of water follows the temperature of `tsn`, 0 = fixed 20 °C. An existing configuration without the key keeps the correction; the app creates new sensors with 0 |
+| `cal` | empty | calibration points `ε:VWC[:T];…`, at most 6. Empty = none |
+
+Read only in `/sl`: `fa`, `fed`, `fn` = exponent, dry permittivity and number of calibration points the conversion runs with.
 
 Model (CRIM mixing): θ = (√ε − √ε_dry) / (√ε_water(T) − 1), limited to 0 … porosity. The slope depends on water only (ε_water = 80.1 at 20 °C, temperature dependent after Malmberg & Maryott); the medium enters through ε_dry = ((1 − φ)·√ε_solid + φ)² and the porosity φ.
 
@@ -250,6 +255,22 @@ Model (CRIM mixing): θ = (√ε − √ε_dry) / (√ε_water(T) − 1), limite
 These are typical values. For better accuracy use **Custom**: put the probe into the dry medium, enter the displayed permittivity as `edry` and the porosity from the substrate data sheet as `por`. Fine-tune with the sensor's linear correction (`lscale`/`loffset`). High salinity (EC) raises the measured permittivity and thus the displayed moisture.
 
 Some SMT100 interfaces deliver the permittivity as register value (ε × 100, e.g. 624 instead of 6.24); values of 100 and above are divided by 100 automatically. The raw value `nativedata` of the substrate sensor is ε × 100.
+
+#### Mixing model, calibration and limits
+
+CRIM is the case α = ½ of the power law ε^α = θ·ε_water^α + (1 − φ)·ε_solid^α + (φ − θ) (Kaatze/Hübner, *Electromagnetic Moisture Measurement*, 2016, eq. 176/177), solved: θ = (ε^α − ε_dry^α) / (ε_water^α − 1). No fixed model fits every medium. So α can be set, and the sensor can be calibrated with measured points:
+
+1. Take a sample of known volume (for example a 100 ml core) and note the reading – "capture point" in the app.
+2. Weigh the sample, dry it (105 °C to constant weight), weigh again. Vol. % = weight loss in g / volume in ml × 100.
+3. Enter the value for the point.
+
+One point fixes the dry permittivity (the curve passes through the point). From two points at least 5 vol. % apart α is fitted as well (search 0.20 … 1.00, least squares). A point above the pore volume of the preset moves the upper bound. With points "mineral soil" uses the power law too instead of Topp. According to the data sheet the SMT100 reaches ±3 % with the factory calibration (mineral soils) and ±1 % with a material specific calibration.
+
+Limits, as stated by the manufacturer:
+
+- **Temperature**: the SMT100 does not compensate temperature. The correction `tc` holds for free water; water bound to the medium (much of it in peat and coir) behaves differently, a general compensation does not exist. When in doubt use `tc=0`.
+- **Conductivity**: nutrient solution of 2–4 mS/cm raises the measured permittivity noticeably; neither the sensor nor the firmware corrects that. Calibrate with the nutrient solution in use.
+- **Installation**: the measuring field reaches about 1 litre. Pot or slab of at least 1 litre, at least 5 cm of medium around the sensor; small rock wool cubes are too small. No air gaps; coarse material (coco chips, expanded clay) distorts. Mount the sensor horizontally and on edge, the black housing with the temperature probe inside the medium, no cable joint below the surface. No valid moisture in frost.
 
 ## 5. Matter (`/jm`, Matter firmware variant only)
 
