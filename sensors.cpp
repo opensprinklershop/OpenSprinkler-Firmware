@@ -2528,6 +2528,11 @@ int set_sensor_address(SensorBase *sensor, uint8_t new_address, uint8_t from_add
   return sensor->setAddressFrom(from_address, new_address);
 }
 
+int find_sensor_address(SensorBase *sensor, uint8_t from_address, uint8_t *address) {
+  if (!sensor) return HTTP_RQT_NOT_RECEIVED;
+  return sensor->findAddress(from_address, address);
+}
+
 double calc_linear(ProgSensorAdjust *p, double sensorData) {
   //   min max  factor1 factor2
   //   10..90 -> 5..1 factor1 > factor2

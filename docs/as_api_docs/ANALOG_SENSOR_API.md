@@ -349,6 +349,15 @@ Without `from` the request goes to the Truebner broadcast address 253, which eve
 
 When the echo of the sensor is lost, the firmware asks the new address for a reading and reports success if a sensor answers there. While the address is changed a reading of another sensor on the same bus is interrupted and repeated afterwards.
 
+To a broadcast the sensor answers with its stored address in the first byte (Truebner AN002); the firmware accepts that.
+
+#### Reading the stored address
+
+`/sa?pw=...&nr=<sensor>&find=1[&from=<address>]` reads holding register 4 and replies `{"result":1,"addr":<address>}`; `result` 16 means no clean answer.
+
+- Without `from` the request is a broadcast: it tells the address of a sensor whose address is not known. Only one sensor may be connected. A clean answer does not prove that: on a bus with an SMT100 and a TH100 the broadcast was answered by the TH100 alone every time.
+- With `from` the reply tells whether a sensor answers at that address, for example to check that a new address is still free.
+
 ---
 
 ## Sensor Data Retrieval

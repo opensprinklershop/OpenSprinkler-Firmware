@@ -46,9 +46,36 @@ static inline void rs485_set_address_request(uint8_t *request, uint8_t from_addr
 	request[5] = new_address;
 }
 
-/** The sensor echoes the request; the echo carries the address the request went to. */
+/** The sensor echoes the request. A targeted request is answered with the
+ *  address it went to. To a broadcast the sensor answers with its stored
+ *  address in the first byte (Truebner AN002), so any first byte is taken. */
 static inline bool rs485_set_address_reply_ok(const uint8_t *response, int len, uint8_t from_address) {
-	return len >= 6 && response[0] == from_address && response[1] == 0x06 && response[2] == 0x00 && response[3] == 0x04;
+	if (len < 6 || response[1] != 0x06 || response[2] != 0x00 || response[3] != 0x04) return false;
+	return from_address == RS485_ADDR_BROADCAST || response[0] == from_address;
+}
+
+/** Fills the 6 bytes of "read holding register 4" (the stored unit address). */
+static inline void rs485_find_request(uint8_t *request, uint8_t from_address) {
+	request[0] = from_address;
+	request[1] = 0x03; // read holding registers
+	request[2] = 0x00;
+	request[3] = 0x04; // register: unit address
+	request[4] = 0x00;
+	request[5] = 0x01; // one register
+}
+
+/** Reply to rs485_find_request (CRC is checked by the caller): returns the
+ *  stored address 1..247, or 0 when the reply is not a clean answer. Two
+ *  sensors answering a broadcast at once garble the frame, which ends here
+ *  or at the CRC. */
+static inline uint8_t rs485_find_reply_address(const uint8_t *response, int len, uint8_t from_address) {
+	if (len != 7 || response[1] != 0x03 || response[2] != 0x02 || response[3] != 0x00) return 0;
+	if (from_address != RS485_ADDR_BROADCAST && response[0] != from_address) return 0;
+	uint8_t a = response[4];
+	if (a < RS485_ADDR_MIN || a > RS485_ADDR_MAX) return 0;
+	// a targeted answer must come from the address it reports
+	if (from_address != RS485_ADDR_BROADCAST && a != from_address) return 0;
+	return a;
 }
 
 /** Fills the 6 bytes of "read holding register 0" (temperature), a request

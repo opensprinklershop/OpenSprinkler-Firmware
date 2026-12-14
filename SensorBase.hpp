@@ -169,6 +169,19 @@ public:
   }
 
   /**
+   * @brief Read the address a sensor has stored
+   * @param fromAddress Address the request goes to: 253 (broadcast, only one
+   *        sensor may be connected) or a unit address (is a sensor there?)
+   * @param address Receives the stored address (1..247)
+   * @return HTTP_RQT_SUCCESS on a clean answer, HTTP_RQT_NOT_RECEIVED otherwise
+   *         (no sensor, several sensors answering at once, interface without support)
+   */
+  virtual int findAddress(uint8_t fromAddress, uint8_t *address) {
+    (void)fromAddress; (void)address;
+    return HTTP_RQT_NOT_RECEIVED;
+  }
+
+  /**
    * @brief Emit JSON representation to BufferFiller (for HTTP response)
    * @param bfill Output buffer
    * @note Derived classes override to include type-specific fields
