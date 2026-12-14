@@ -232,11 +232,10 @@ struct WbStateDay {
 };
 
 static void wb_state_save() {
-	irr.wb_dirty = 0;
-	if (!irr.n_wb) return;
+	if (!irr.n_wb) { irr.wb_dirty = 0; return; }
 	size_t len = sizeof(WbStateHeader) + irr.n_wb * sizeof(WbStateRec) + sizeof(WbStateDay);
 	uint8_t *buf = (uint8_t*)malloc(len);
-	if (!buf) return;
+	if (!buf) return;  // keep wb_dirty set: retried on the next save slot
 	memset(buf, 0, len);
 	WbStateHeader *h = (WbStateHeader*)buf;
 	h->magic = IRRIG_STATE_MAGIC;
@@ -256,6 +255,7 @@ static void wb_state_save() {
 	// the file never shrinks below what is read back: n in the header bounds the read
 	file_write_block(IRRIG_STATE_FILENAME, buf, 0, len);
 	free(buf);
+	irr.wb_dirty = 0;
 }
 
 static void wb_state_load() {
