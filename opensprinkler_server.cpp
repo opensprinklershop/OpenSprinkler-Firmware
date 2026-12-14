@@ -8172,6 +8172,8 @@ typedef void (*URLHandler)(OTF_PARAMS_DEF);
 #if defined(OS_ENABLE_IRRIGATION_EXT)
 #define IRRIG_JSON_PARAM_MAX 6144  // upper bound of the url-encoded "json" parameter
 
+static void server_irrig_send(OTF_PARAMS_DEF, const char *section, int sid, int act, bool trace);
+
 /** Shared body of /wb, /lk and /cg: optional "json" parameter replaces the
  *  configuration of the section, the reply is always configuration + state. */
 static void server_irrig_section(OTF_PARAMS_DEF, const char *section) {
@@ -8192,15 +8194,35 @@ static void server_irrig_section(OTF_PARAMS_DEF, const char *section) {
 		free(jbuf);
 	}
 
+	server_irrig_send(OTF_PARAMS, section, -1, -1, false);
+}
+
+/** Sends a section (configuration + state), with the result of an
+ *  intervention when act >= 0, or the course of the day of one crop steering zone. */
+static void server_irrig_send(OTF_PARAMS_DEF, const char *section, int sid, int act, bool trace) {
 	char *out = NULL;
 	size_t len = 0;
+	bool found = true;
 	{
 		JsonDocument doc;
-		irrig_ext_get(section, doc.to<ArduinoJson::JsonObject>());
-		len = measureJson(doc);
-		out = (char*)malloc(len + 1);
-		if (out) serializeJson(doc, out, len + 1);
+		ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
+		if (trace) {
+			found = irrig_cs_trace((unsigned char)sid, root);
+		} else {
+			irrig_ext_get(section, root);
+			if (act >= 0) {
+				ArduinoJson::JsonObject a = root["act"].to<ArduinoJson::JsonObject>();
+				a["sid"] = sid;
+				a["r"] = act;
+			}
+		}
+		if (found) {
+			len = measureJson(doc);
+			out = (char*)malloc(len + 1);
+			if (out) serializeJson(doc, out, len + 1);
+		}
 	}
+	if (!found) handle_return(HTML_DATA_OUTOFBOUND);
 	if (!out) handle_return(HTML_DATA_MISSING);
 
 	rewind_ether_buffer();
@@ -8271,11 +8293,48 @@ void server_irrig_leak(OTF_PARAMS_DEF) {
 
 /**
  * cg
- * Crop steering: get/set configuration, state
- * Command: /cg?pw=xxx[&json={...}]
+ * Crop steering: get/set configuration, state, interventions, course of the day
+ * Command: /cg?pw=xxx[&json={...}][&sid=x&shot=1][&sid=x&pause=m][&sid=x&fill=x][&sid=x&trace=1]
+ *
+ * json: replaces the configuration (url-encoded JSON object)
+ * sid, shot=1: shot now for zone sid
+ * sid, pause=m: pause the zone until minute m of the day (0..1439), pause=-1 resumes
+ * sid, fill=1: shots until the target VWC is reached, fill=0 stops that
+ * sid, trace=1: reply is the course of the day of the zone instead of the configuration
+ *
+ * An intervention adds "act":{"sid":x,"r":code} to the reply; r = 0: done,
+ * otherwise the reason it was not carried out.
  */
 void server_irrig_crop(OTF_PARAMS_DEF) {
 	if(!process_password(OTF_PARAMS)) return;
+
+	int sid = -1, act = -1;
+	bool trace = false;
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("sid"), true)) {
+		sid = atoi(tmp_buffer);
+		if (sid < 0 || sid >= os.nstations) handle_return(HTML_DATA_OUTOFBOUND);
+		if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("shot"), true) && atoi(tmp_buffer) > 0) {
+			act = irrig_cs_shot((unsigned char)sid);
+		} else if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("pause"), true)) {
+			long m = atol(tmp_buffer);
+			if (m > 1439) handle_return(HTML_DATA_OUTOFBOUND);
+			act = irrig_cs_pause((unsigned char)sid, m);
+		} else if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("fill"), true)) {
+			act = irrig_cs_fill((unsigned char)sid, atoi(tmp_buffer) > 0);
+		} else if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("trace"), true) && atoi(tmp_buffer) > 0) {
+			trace = true;
+		} else {
+			handle_return(HTML_DATA_MISSING);
+		}
+	}
+	if (trace) {
+		server_irrig_send(OTF_PARAMS, "cs", sid, -1, true);
+		return;
+	}
+	if (act >= 0) {
+		server_irrig_send(OTF_PARAMS, "cs", sid, act, false);
+		return;
+	}
 	server_irrig_section(OTF_PARAMS, "cs");
 }
 

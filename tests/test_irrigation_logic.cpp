@@ -301,12 +301,156 @@ static void test_crop_steering() {
 	}
 }
 
+/** Strategy / overnight dryback, manual shot, pause, fill to target. */
+static void test_crop_steering_main() {
+	CsSim sim; memset(&sim, 0, sizeof(sim));
+	sim.cfg.t_p1 = 8 * 60; sim.cfg.t_p2 = 11 * 60; sim.cfg.t_p3 = 16 * 60;
+	sim.cfg.vwc_target = 45; sim.cfg.vwc_maint = 41; sim.cfg.shot_s = 30; sim.cfg.gap_s = 600;
+	sim.cfg.max_shots = 30; sim.cfg.ec_boost_pct = 50;
+	sim.cfg.strategy = IRL_CS_STRAT_GENERATIVE; sim.cfg.db_lo = 25; sim.cfg.db_hi = 35; sim.cfg.fill_max = 6;
+	sim.vwc = 33; sim.vwc_ok = true;
+
+	// first day: nothing known about the night before
+	sim.run_day(200);
+	CHECK(sim.st.night_done == 1);
+	CHECK(sim.st.night_db < 0);
+	CHECK(irl_cs_dryback_rating(sim.cfg, sim.st.night_db) == 2);
+	float peak1 = sim.st.vwc_peak;
+
+	// second day: peak of day one against the VWC at the start of P1
+	sim.st.night_new = 0;
+	sim.run_day(201);
+	CHECK(sim.st.peak_prev == peak1);
+	CHECK(sim.st.night_new == 1);
+	// 16 h of drying at 1.26 %/h from about 41 %: roughly 20 points, 40-50 % of the peak
+	CHECK(sim.st.night_db > 35 && sim.st.night_db < 55);
+	CHECK(irl_cs_dryback_rating(sim.cfg, sim.st.night_db) == 1);   // above 25-35
+	sim.cfg.db_lo = 35; sim.cfg.db_hi = 55;
+	CHECK(irl_cs_dryback_rating(sim.cfg, sim.st.night_db) == 0);
+	sim.cfg.db_lo = 60; sim.cfg.db_hi = 70;
+	CHECK(irl_cs_dryback_rating(sim.cfg, sim.st.night_db) == -1);
+	sim.cfg.strategy = IRL_CS_STRAT_NONE;
+	CHECK(irl_cs_dryback_rating(sim.cfg, sim.st.night_db) == 2);
+
+	CHECK(irl_cs_dryback_pct(50, 40) > 19.99f && irl_cs_dryback_pct(50, 40) < 20.01f);
+	CHECK(irl_cs_dryback_pct(50, 55) == 0);
+	CHECK(irl_cs_dryback_pct(0, 40) < 0);
+
+	// the night is not rated when the reading is missing at the start of P1,
+	// and a later reading does not make up for it
+	{
+		IrlCsState st; memset(&st, 0, sizeof(st));
+		IrlCsInput in; memset(&in, 0, sizeof(in));
+		st.day = 299; st.vwc_peak = 48;
+		in.day = 300; in.now_s = 300u * 86400 + 8 * 3600; in.minute = 8 * 60; in.vwc_ok = false;
+		irl_cs_step(sim.cfg, st, in);
+		CHECK(st.peak_prev == 48);
+		CHECK(st.night_done == 1 && st.night_db < 0);
+		in.vwc_ok = true; in.vwc = 30; in.now_s += 60; in.minute++;
+		irl_cs_step(sim.cfg, st, in);
+		CHECK(st.night_db < 0);
+	}
+
+	// manual shot: counts, restarts the pause, ignores the running pause between shots
+	{
+		IrlCsCfg cfg = sim.cfg; cfg.max_shots = 3;
+		IrlCsState st; memset(&st, 0, sizeof(st));
+		IrlCsInput in; memset(&in, 0, sizeof(in));
+		uint8_t why = 99;
+		in.day = 400; in.now_s = 400u * 86400 + 12 * 3600; in.minute = 12 * 60; in.vwc = 40; in.vwc_ok = true;
+		CHECK(irl_cs_step(cfg, st, in) == 30);                       // P2 shot, vwc < 41
+		CHECK(st.last_kind == IRL_CS_SHOT_P2);
+		in.now_s += 60;
+		CHECK(irl_cs_step(cfg, st, in) == 0);                        // soak time
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 30 && why == IRL_CS_ACT_OK);
+		CHECK(st.shots == 2 && st.last_kind == IRL_CS_SHOT_MANUAL);
+		CHECK(st.next_shot_time == in.now_s + 30 + 600);
+		in.now_s += 629; CHECK(irl_cs_step(cfg, st, in) == 0);       // pause restarted
+		in.now_s += 1;   CHECK(irl_cs_step(cfg, st, in) == 30);
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 0 && why == IRL_CS_ACT_LIMIT);
+		cfg.max_shots = 0;
+		in.zone_busy = true;
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 0 && why == IRL_CS_ACT_BUSY);
+		in.zone_busy = false; in.vwc_ok = false;
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 0 && why == IRL_CS_ACT_NO_READING);
+		in.vwc_ok = true; cfg.shot_s = 0;
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 0 && why == IRL_CS_ACT_NO_SHOT);
+		cfg.shot_s = 30;
+		// high EC enlarges the manual shot like an automatic one
+		cfg.ec_max = 3; in.ec = 3.5f; in.ec_ok = true;
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 45);
+		// outside the window a manual shot still works
+		in.minute = 20 * 60; in.now_s = 400u * 86400 + 20 * 3600; cfg.ec_max = 0;
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 30 && why == IRL_CS_ACT_OK);
+	}
+
+	// pause: no shots until the time is reached, then the automatic goes on
+	{
+		IrlCsCfg cfg = sim.cfg;
+		IrlCsState st; memset(&st, 0, sizeof(st));
+		IrlCsInput in; memset(&in, 0, sizeof(in));
+		uint8_t why = 0;
+		in.day = 500; in.now_s = 500u * 86400 + 12 * 3600; in.minute = 12 * 60; in.vwc = 38; in.vwc_ok = true;
+		irl_cs_pause(st, in.now_s + 1800);
+		CHECK(irl_cs_step(cfg, st, in) == 0);
+		CHECK(st.phase == IRL_CS_MAINTENANCE);                       // phase still follows the clock
+		CHECK(irl_cs_manual_shot(cfg, st, in, &why) == 0 && why == IRL_CS_ACT_PAUSED);
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_PAUSED);
+		in.now_s += 1799; in.minute += 29; CHECK(irl_cs_step(cfg, st, in) == 0);
+		in.now_s += 1;    in.minute += 1;  CHECK(irl_cs_step(cfg, st, in) == 30);
+		CHECK(st.pause_until == 0);
+		// resume by hand
+		irl_cs_pause(st, in.now_s + 7200);
+		irl_cs_pause(st, 0);
+		in.now_s += 700; CHECK(irl_cs_step(cfg, st, in) == 30);
+	}
+
+	// fill to target: also outside the window, in the distance of the pause, bounded
+	{
+		IrlCsCfg cfg = sim.cfg; cfg.fill_max = 3;
+		IrlCsState st; memset(&st, 0, sizeof(st));
+		IrlCsInput in; memset(&in, 0, sizeof(in));
+		in.day = 600; in.now_s = 600u * 86400 + 18 * 3600; in.minute = 18 * 60; in.vwc = 30; in.vwc_ok = true;
+		CHECK(irl_cs_step(cfg, st, in) == 0);                        // dryback: nothing on its own
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_OK);
+		CHECK(st.fill_left == 3);
+		CHECK(irl_cs_step(cfg, st, in) == 30 && st.last_kind == IRL_CS_SHOT_FILL);
+		in.now_s += 300; CHECK(irl_cs_step(cfg, st, in) == 0);       // soak time
+		in.now_s += 330; CHECK(irl_cs_step(cfg, st, in) == 30);
+		in.now_s += 630; CHECK(irl_cs_step(cfg, st, in) == 30);
+		CHECK(st.fill_left == 0 && st.shots == 3);
+		in.now_s += 630; CHECK(irl_cs_step(cfg, st, in) == 0);       // limit of the run reached
+		// ends at the target
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_OK);
+		in.vwc = 45.5f; in.now_s += 630;
+		CHECK(irl_cs_step(cfg, st, in) == 0);
+		CHECK(st.fill_left == 0);
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_AT_TARGET);
+		// a pause ends a running fill
+		in.vwc = 30;
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_OK);
+		irl_cs_pause(st, in.now_s + 600);
+		CHECK(st.fill_left == 0);
+		irl_cs_pause(st, 0);
+		// and it respects the shots of the day
+		cfg.max_shots = 3;
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_LIMIT);
+		// a fill does not survive the day change
+		cfg.max_shots = 0;
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_OK);
+		in.day = 601; in.now_s = 601u * 86400 + 60; in.minute = 1;
+		CHECK(irl_cs_step(cfg, st, in) == 0);
+		CHECK(st.fill_left == 0);
+	}
+}
+
 int main() {
 	test_et0();
 	test_water_balance();
 	test_leak_idle();
 	test_leak_deviation();
 	test_crop_steering();
+	test_crop_steering_main();
 	printf("%d checks, %d failed\n", g_run, g_fail);
 	return g_fail ? 1 : 0;
 }

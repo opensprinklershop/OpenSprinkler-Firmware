@@ -239,28 +239,83 @@ int irl_leak_dev_step(const IrlLeakCfg &cfg, IrlLeakDevState &st, uint32_t now_s
 // Crop steering
 // ===================================================================
 
-uint16_t irl_cs_step(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) {
+float irl_cs_dryback_pct(float peak, float vwc) {
+	if (peak <= 0) return -1;
+	float db = (peak - vwc) * 100.0f / peak;
+	return db < 0 ? 0 : db;
+}
+
+int irl_cs_dryback_rating(const IrlCsCfg &cfg, float night_db) {
+	if (cfg.strategy == IRL_CS_STRAT_NONE || night_db < 0 || cfg.db_hi <= cfg.db_lo) return 2;
+	if (night_db < cfg.db_lo) return -1;
+	if (night_db > cfg.db_hi) return 1;
+	return 0;
+}
+
+static uint16_t cs_shot_len(const IrlCsCfg &cfg, bool ec_high) {
+	uint32_t shot = cfg.shot_s;
+	if (ec_high) shot += shot * cfg.ec_boost_pct / 100;
+	if (shot > 65535) shot = 65535;
+	return (uint16_t)shot;
+}
+
+static void cs_count_shot(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in, uint16_t shot, uint8_t kind) {
+	if (st.shots < 255) st.shots++;
+	st.has_shot = 1;
+	st.next_shot_time = in.now_s + shot + cfg.gap_s;
+	st.last_kind = kind;
+}
+
+/** Day change, peak, end of a pause: shared by the step and the interventions. */
+static void cs_roll(IrlCsState &st, const IrlCsInput &in) {
 	if (st.day != in.day) { // new day: new counters
 		st.day = in.day;
+		st.peak_prev = st.vwc_peak; // 0 when yesterday had no reading
 		st.shots = 0;
 		st.target_reached = 0;
 		st.vwc_peak = 0;
+		st.night_done = 0;
+		st.fill_left = 0;
 	}
 	if (in.vwc_ok && in.vwc > st.vwc_peak) st.vwc_peak = in.vwc;
+	if (st.pause_until && (int32_t)(in.now_s - st.pause_until) >= 0) st.pause_until = 0;
+}
+
+uint16_t irl_cs_step(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) {
+	st.last_kind = IRL_CS_SHOT_NONE;
+	cs_roll(st, in);
+
+	// dryback of the night: peak of the day before against the VWC when P1
+	// begins. Only rated before the first shot of the day, and only in the
+	// first hour of P1 - later the value would no longer describe the night.
+	if (!st.night_done && in.minute >= cfg.t_p1) {
+		if (st.shots == 0 && in.vwc_ok && st.peak_prev > 0 && in.minute < cfg.t_p1 + 60) {
+			st.night_db = irl_cs_dryback_pct(st.peak_prev, in.vwc);
+		} else {
+			st.night_db = -1;
+		}
+		st.night_done = 1;
+		st.night_new = 1;
+	}
 
 	// the window must lie inside one day: p1 < p3, p2 is forced in between
 	bool in_window = cfg.t_p1 < cfg.t_p3 && in.minute >= cfg.t_p1 && in.minute < cfg.t_p3;
-	if (!in_window) {
+	if (in_window) {
+		if (!st.target_reached && in.vwc_ok && in.vwc >= cfg.vwc_target) st.target_reached = 1;
+		uint16_t t_p2 = cfg.t_p2;
+		if (t_p2 < cfg.t_p1) t_p2 = cfg.t_p1;
+		if (t_p2 > cfg.t_p3) t_p2 = cfg.t_p3;
+		st.phase = (st.target_reached || in.minute >= t_p2) ? IRL_CS_MAINTENANCE : IRL_CS_SATURATION;
+	} else {
 		st.phase = IRL_CS_DRYBACK;
-		return 0;
 	}
 
-	if (!st.target_reached && in.vwc_ok && in.vwc >= cfg.vwc_target) st.target_reached = 1;
-	uint16_t t_p2 = cfg.t_p2;
-	if (t_p2 < cfg.t_p1) t_p2 = cfg.t_p1;
-	if (t_p2 > cfg.t_p3) t_p2 = cfg.t_p3;
-	st.phase = (st.target_reached || in.minute >= t_p2) ? IRL_CS_MAINTENANCE : IRL_CS_SATURATION;
+	// a running fill ends at the target
+	if (st.fill_left && in.vwc_ok && in.vwc >= cfg.vwc_target) st.fill_left = 0;
+	bool fill = st.fill_left > 0;
+	if (!in_window && !fill) return 0;
 
+	if (st.pause_until) return 0;
 	if (!in.vwc_ok) return 0;                  // never water blind
 	if (in.zone_busy) return 0;
 	if (cfg.shot_s == 0) return 0;
@@ -268,17 +323,48 @@ uint16_t irl_cs_step(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) 
 	if (st.has_shot && (int32_t)(in.now_s - st.next_shot_time) < 0) return 0; // soak time
 
 	bool ec_high = cfg.ec_max > 0 && in.ec_ok && in.ec >= cfg.ec_max;
-	float threshold = (st.phase == IRL_CS_SATURATION) ? cfg.vwc_target : cfg.vwc_maint;
+	float threshold = (fill || st.phase == IRL_CS_SATURATION) ? cfg.vwc_target : cfg.vwc_maint;
 	// high EC: keep the substrate at the target to flush salts
 	if (ec_high && cfg.vwc_target > threshold) threshold = cfg.vwc_target;
 	if (in.vwc >= threshold) return 0;
 
-	uint32_t shot = cfg.shot_s;
-	if (ec_high) shot += shot * cfg.ec_boost_pct / 100;
-	if (shot > 65535) shot = 65535;
+	uint16_t shot = cs_shot_len(cfg, ec_high);
+	uint8_t kind = st.phase == IRL_CS_SATURATION ? IRL_CS_SHOT_P1 : IRL_CS_SHOT_P2;
+	if (fill) { st.fill_left--; kind = IRL_CS_SHOT_FILL; }
+	cs_count_shot(cfg, st, in, shot, kind);
+	return shot;
+}
 
-	st.shots++;
-	st.has_shot = 1;
-	st.next_shot_time = in.now_s + shot + cfg.gap_s;
-	return (uint16_t)shot;
+/** Checks shared by the manual shot and the fill. */
+static uint8_t cs_act_check(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) {
+	cs_roll(st, in);
+	if (st.pause_until) return IRL_CS_ACT_PAUSED;
+	if (!in.vwc_ok) return IRL_CS_ACT_NO_READING;
+	if (cfg.shot_s == 0) return IRL_CS_ACT_NO_SHOT;
+	if (cfg.max_shots && st.shots >= cfg.max_shots) return IRL_CS_ACT_LIMIT;
+	return IRL_CS_ACT_OK;
+}
+
+uint16_t irl_cs_manual_shot(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in, uint8_t *why) {
+	uint8_t r = cs_act_check(cfg, st, in);
+	if (r == IRL_CS_ACT_OK && in.zone_busy) r = IRL_CS_ACT_BUSY;
+	if (why) *why = r;
+	if (r != IRL_CS_ACT_OK) return 0;
+	bool ec_high = cfg.ec_max > 0 && in.ec_ok && in.ec >= cfg.ec_max;
+	uint16_t shot = cs_shot_len(cfg, ec_high);
+	cs_count_shot(cfg, st, in, shot, IRL_CS_SHOT_MANUAL);
+	return shot;
+}
+
+uint8_t irl_cs_fill_start(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) {
+	uint8_t r = cs_act_check(cfg, st, in);
+	if (r != IRL_CS_ACT_OK) return r;
+	if (in.vwc >= cfg.vwc_target) return IRL_CS_ACT_AT_TARGET;
+	st.fill_left = cfg.fill_max ? cfg.fill_max : 1;
+	return IRL_CS_ACT_OK;
+}
+
+void irl_cs_pause(IrlCsState &st, uint32_t until_s) {
+	st.pause_until = until_s;
+	if (until_s) st.fill_left = 0;
 }

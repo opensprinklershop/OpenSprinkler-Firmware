@@ -35,6 +35,9 @@
 #include "main.h"
 #include "utils.h"
 #include "irrigation_logic.h"
+#if defined(ESP32)
+#include <esp_heap_caps.h>
+#endif
 
 using ArduinoJson::JsonDocument;
 using ArduinoJson::JsonObject;
@@ -52,6 +55,13 @@ extern int32_t flow_rt_period;
 #define IRRIG_MAX_ZONES     MAX_NUM_STATIONS
 #define IRRIG_SENSOR_MAX_AGE 21600UL      // water balance: soil sensor reading older than 6 h is ignored
 #define IRRIG_CS_INTERVAL   5             // crop steering is evaluated every 5 s
+#define IRRIG_CS_STATE_MAGIC 0x53435249UL // "IRCS"
+#define IRRIG_CS_SAMPLE_MIN 5             // course of the day: one VWC sample per 5 minutes
+#define IRRIG_CS_SAMPLES    (1440 / IRRIG_CS_SAMPLE_MIN)
+#define IRRIG_CS_SHOTS      32            // shot list of the day per zone
+#define IRRIG_CS_TRACE_ZONES 16           // zones that get a course of the day (about 1.1 KB heap each)
+#define IRRIG_CS_HIST_DAYS  7
+#define IRRIG_CS_AFTER_MAX  1800          // "VWC after the shot" is the highest value within shot + pause, at most 30 min
 
 // ------------------------------------------------------------------
 // Configuration and state (heap, only allocated when zones are configured)
@@ -76,6 +86,31 @@ struct WbZone {
 	time_os_t last_irr; // end of the last irrigation
 };
 
+struct CsShotRec {
+	uint16_t minute;    // minute of the day
+	uint16_t dur;       // shot length [s]
+	uint16_t before;    // VWC before, 1/100 %
+	uint16_t after;     // highest VWC after, 1/100 %; 0 = not known yet
+	float    vol;       // metered volume, < 0 = none
+	uint8_t  kind;      // IRL_CS_SHOT_*
+	uint8_t  open;      // "after" is still being followed
+	uint16_t reserved;
+};
+/** Course of the day of one zone, RAM only. */
+struct CsTrace {
+	uint16_t day;
+	uint8_t  n_shots;
+	uint8_t  dropped;   // shots that no longer fitted into the list
+	uint32_t after_until;
+	uint16_t vwc[IRRIG_CS_SAMPLES];  // 1/100 % + 1, 0 = no reading
+	CsShotRec shots[IRRIG_CS_SHOTS];
+};
+struct CsHist {
+	uint16_t day;       // local day number, 0 = unused
+	int16_t  db10;      // overnight dryback, 1/10 % of the peak; < 0 = not rated
+	uint16_t ec100;     // mean EC of the day, 1/100; 0xFFFF = none
+};
+
 struct CsZone {
 	uint8_t  sid;
 	uint16_t sn;        // VWC sensor nr
@@ -85,6 +120,14 @@ struct CsZone {
 	IrlCsState st;
 	float last_vwc;
 	uint8_t vwc_ok;
+	uint32_t vwc_seen;  // time of the last valid reading
+	float last_ec;
+	uint8_t ec_ok;
+	float ec_sum;       // EC of the day, for the mean
+	uint32_t ec_n;
+	uint16_t ec_day;
+	CsHist hist[IRRIG_CS_HIST_DAYS];
+	CsTrace *tr;        // NULL: no course of the day for this zone
 };
 
 struct IrrigData {
@@ -125,6 +168,7 @@ struct IrrigData {
 	float    lk_expected, lk_measured;
 	// crop steering
 	uint8_t  cs_en;
+	uint8_t  cs_dirty;
 	uint16_t n_cs;
 	CsZone  *cs;
 	// Matter
@@ -135,6 +179,10 @@ static IrrigData irr;                 // zero initialised
 static uint8_t *irr_noavg = NULL;     // bit per station: do not learn the flow of the last run
 
 static const char irr_cfg_tmp[] = IRRIG_CONFIG_FILENAME ".tmp";
+
+static void cs_station_off(unsigned char sid, uint32_t duration, float volume);
+static void cs_state_save();
+static void cs_state_load();
 
 // ------------------------------------------------------------------
 // Helpers
@@ -284,6 +332,95 @@ static void wb_state_load() {
 	}
 }
 
+// Crop steering: counters of the day, pause and the 7 day history survive a
+// restart. The course of the day (VWC samples, shot list) is RAM only.
+struct CsStateHeader {
+	uint32_t magic;
+	uint16_t n;
+	uint16_t rec_size;
+};
+struct CsStateRec {
+	uint8_t  sid;
+	uint8_t  shots;
+	uint8_t  target_reached;
+	uint8_t  night_done;
+	uint16_t day;
+	uint16_t ec_day;
+	float    vwc_peak, peak_prev, night_db;
+	uint32_t pause_until;
+	uint32_t next_shot_time; // 0 = no shot yet
+	float    ec_sum;
+	uint32_t ec_n;
+	CsHist   hist[IRRIG_CS_HIST_DAYS];
+};
+
+static void cs_state_save() {
+	irr.cs_dirty = 0;
+	if (!irr.n_cs) {
+		if (file_exists(IRRIG_CS_STATE_FILENAME)) remove_file(IRRIG_CS_STATE_FILENAME);
+		return;
+	}
+	size_t len = sizeof(CsStateHeader) + irr.n_cs * sizeof(CsStateRec);
+	uint8_t *buf = (uint8_t*)calloc(1, len);
+	if (!buf) return;
+	CsStateHeader *h = (CsStateHeader*)buf;
+	h->magic = IRRIG_CS_STATE_MAGIC;
+	h->n = irr.n_cs;
+	h->rec_size = sizeof(CsStateRec);
+	CsStateRec *r = (CsStateRec*)(buf + sizeof(CsStateHeader));
+	for (uint16_t i = 0; i < irr.n_cs; i++) {
+		const CsZone &z = irr.cs[i];
+		r[i].sid = z.sid;
+		r[i].shots = z.st.shots;
+		r[i].target_reached = z.st.target_reached;
+		r[i].night_done = z.st.night_done;
+		r[i].day = z.st.day;
+		r[i].ec_day = z.ec_day;
+		r[i].vwc_peak = z.st.vwc_peak;
+		r[i].peak_prev = z.st.peak_prev;
+		r[i].night_db = z.st.night_db;
+		r[i].pause_until = z.st.pause_until;
+		r[i].next_shot_time = z.st.has_shot ? z.st.next_shot_time : 0;
+		r[i].ec_sum = z.ec_sum;
+		r[i].ec_n = z.ec_n;
+		memcpy(r[i].hist, z.hist, sizeof(z.hist));
+	}
+	file_write_block(IRRIG_CS_STATE_FILENAME, buf, 0, len);
+	free(buf);
+}
+
+static void cs_state_load() {
+	if (!irr.n_cs || !file_exists(IRRIG_CS_STATE_FILENAME)) return;
+	CsStateHeader h;
+	memset(&h, 0, sizeof(h));
+	file_read_block(IRRIG_CS_STATE_FILENAME, &h, 0, sizeof(h));
+	if (h.magic != IRRIG_CS_STATE_MAGIC || h.rec_size != sizeof(CsStateRec) || h.n > IRRIG_MAX_ZONES) return;
+	for (uint16_t i = 0; i < h.n; i++) {
+		CsStateRec r;
+		memset(&r, 0, sizeof(r));
+		file_read_block(IRRIG_CS_STATE_FILENAME, &r, sizeof(h) + i * sizeof(r), sizeof(r));
+		for (uint16_t k = 0; k < irr.n_cs; k++) {
+			CsZone &z = irr.cs[k];
+			if (z.sid != r.sid) continue;
+			if (!(r.vwc_peak >= 0 && r.vwc_peak <= 100) || !(r.peak_prev >= 0 && r.peak_prev <= 100)) break;
+			z.st.day = r.day;
+			z.st.shots = r.shots;
+			z.st.target_reached = r.target_reached ? 1 : 0;
+			z.st.night_done = r.night_done ? 1 : 0;
+			z.st.vwc_peak = r.vwc_peak;
+			z.st.peak_prev = r.peak_prev;
+			z.st.night_db = (r.night_db >= 0 && r.night_db <= 100) ? r.night_db : -1;
+			z.st.pause_until = r.pause_until;
+			z.st.has_shot = r.next_shot_time ? 1 : 0;
+			z.st.next_shot_time = r.next_shot_time;
+			z.ec_day = r.ec_day;
+			if (r.ec_sum >= 0 && r.ec_n < 100000UL) { z.ec_sum = r.ec_sum; z.ec_n = r.ec_n; }
+			memcpy(z.hist, r.hist, sizeof(z.hist));
+			break;
+		}
+	}
+}
+
 static char *config_read(size_t *len_out) {
 	ulong sz = file_exists(IRRIG_CONFIG_FILENAME) ? file_size(IRRIG_CONFIG_FILENAME) : 0;
 	if (sz < 2 || sz > IRRIG_CONFIG_MAX) return NULL;
@@ -366,6 +503,26 @@ static void apply_lk(JsonObjectConst o) {
 	if (!irr.lk_en) { irr.lk_alarm = IRL_LEAK_NONE; irr.lk_lock = 0; irr.lk_alarm_sid = -1; }
 }
 
+/** Course of the day only while crop steering is on, and only for the first zones. */
+static void cs_alloc_traces() {
+	for (uint16_t i = 0; i < irr.n_cs; i++) {
+		CsZone &z = irr.cs[i];
+		if (!irr.cs_en || i >= IRRIG_CS_TRACE_ZONES) {
+			free(z.tr);
+			z.tr = NULL;
+		} else if (!z.tr) {
+#if defined(ESP32)
+			// the internal heap is scarce: the course of the day belongs into the PSRAM
+			z.tr = (CsTrace*)heap_caps_calloc(1, sizeof(CsTrace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			if (!z.tr && freeMemory() > 32768) z.tr = (CsTrace*)calloc(1, sizeof(CsTrace));
+#else
+			z.tr = (CsTrace*)calloc(1, sizeof(CsTrace));
+#endif
+			// NULL is fine: the zone works without a course of the day
+		}
+	}
+}
+
 static void apply_cs(JsonObjectConst o) {
 	CsZone *old = irr.cs;
 	uint16_t n_old = irr.n_cs;
@@ -401,12 +558,30 @@ static void apply_cs(JsonObjectConst o) {
 			z.cfg.max_shots = (uint8_t)clampl(ji(v["max"], 20), 0, 255);
 			z.cfg.ec_max = clampf(jf(v["ecm"], 0), 0, 100000);
 			z.cfg.ec_boost_pct = (uint8_t)clampl(ji(v["ecb"], 25), 0, 200);
+			// strategy: target band of the overnight dryback in % of the peak
+			z.cfg.strategy = (uint8_t)clampl(ji(v["str"], IRL_CS_STRAT_NONE), IRL_CS_STRAT_NONE, IRL_CS_STRAT_GENERATIVE);
+			bool gen = z.cfg.strategy == IRL_CS_STRAT_GENERATIVE;
+			z.cfg.db_lo = (uint8_t)clampl(ji(v["dbl"], gen ? 25 : 10), 0, 99);
+			z.cfg.db_hi = (uint8_t)clampl(ji(v["dbh"], gen ? 35 : 20), z.cfg.db_lo, 100);
+			z.cfg.fill_max = (uint8_t)clampl(ji(v["fmax"], 6), 1, 30);
 			for (uint16_t i = 0; i < n_old; i++) {
-				if (old[i].sid == z.sid) { z.st = old[i].st; break; }
+				if (old[i].sid != z.sid) continue;
+				// state, history and course of the day stay with the station
+				z.st = old[i].st;
+				memcpy(z.hist, old[i].hist, sizeof(z.hist));
+				z.ec_sum = old[i].ec_sum; z.ec_n = old[i].ec_n; z.ec_day = old[i].ec_day;
+				// the last reading stays valid until the next evaluation replaces it
+				z.last_vwc = old[i].last_vwc; z.vwc_ok = old[i].vwc_ok; z.vwc_seen = old[i].vwc_seen;
+				z.last_ec = old[i].last_ec; z.ec_ok = old[i].ec_ok;
+				z.tr = old[i].tr; old[i].tr = NULL;
+				break;
 			}
+			if (z.st.night_db == 0 && !z.st.night_done && z.st.day == 0) z.st.night_db = -1; // fresh zone: nothing known
 		}
 	}
+	for (uint16_t i = 0; i < n_old; i++) free(old[i].tr);
 	free(old);
+	cs_alloc_traces();
 }
 
 static void apply_mt(JsonObjectConst o) {
@@ -438,6 +613,7 @@ void irrig_ext_init() {
 	if (deserializeJson(doc, buf) == ArduinoJson::DeserializationError::Ok && doc.is<JsonObject>()) {
 		apply_all(doc.as<JsonObjectConst>());
 		wb_state_load();
+		cs_state_load();
 	}
 	free(buf);
 	DEBUG_PRINTF("[IRRIG] wb=%d/%d zones, leak=%d, cs=%d/%d zones\n",
@@ -483,7 +659,7 @@ bool irrig_ext_set(const char *section, JsonVariantConst value) {
 	JsonObjectConst o = doc[section];
 	if (!strcmp(section, "wb")) { apply_wb(o); wb_state_save(); }
 	else if (!strcmp(section, "lk")) apply_lk(o);
-	else if (!strcmp(section, "cs")) apply_cs(o);
+	else if (!strcmp(section, "cs")) { apply_cs(o); cs_state_save(); }
 	else apply_mt(o);
 	return true;
 }
@@ -567,6 +743,7 @@ static void wb_second(time_os_t curr_time) {
 }
 
 void irrig_ext_station_off(unsigned char sid, uint32_t duration, float volume) {
+	cs_station_off(sid, duration, volume);
 	if (!irr.wb_en) return;
 	WbZone *z = wb_find(sid);
 	if (!z) return;
@@ -715,46 +892,265 @@ static void leak_second(time_os_t curr_time) {
 // Crop steering
 // ------------------------------------------------------------------
 
-static void cs_start_shot(unsigned char sid, uint16_t seconds, time_os_t curr_time) {
+static bool cs_start_shot(unsigned char sid, uint16_t seconds, time_os_t curr_time) {
 	RuntimeQueueStruct *q = pd.enqueue();
-	if (!q) return; // queue is full, the next evaluation tries again
+	if (!q) return false; // queue is full
 	q->st = 0;
 	q->dur = seconds;
 	q->sid = sid;
 	q->pid = IRRIG_PID_SENSOR_RUN;
 	schedule_all_stations(curr_time);
+	return true;
+}
+
+static CsZone *cs_find(unsigned char sid) {
+	for (uint16_t i = 0; i < irr.n_cs; i++) if (irr.cs[i].sid == sid) return irr.cs + i;
+	return NULL;
+}
+
+static uint16_t cs_pack(float vwc) {
+	if (vwc < 0) vwc = 0;
+	if (vwc > 100) vwc = 100;
+	return (uint16_t)lroundf(vwc * 100.0f);
+}
+
+/** Entry of the 7 day history for a day; the oldest one is reused. */
+static CsHist *cs_hist_day(CsZone &z, uint16_t day) {
+	CsHist *oldest = z.hist;
+	for (uint8_t i = 0; i < IRRIG_CS_HIST_DAYS; i++) {
+		if (z.hist[i].day == day) return z.hist + i;
+		if (z.hist[i].day < oldest->day) oldest = z.hist + i;
+	}
+	oldest->day = day;
+	oldest->db10 = -1;
+	oldest->ec100 = 0xFFFF;
+	return oldest;
+}
+
+/** A new day empties the course of the day. */
+static void cs_trace_day(CsZone &z, uint16_t day) {
+	if (!z.tr || z.tr->day == day) return;
+	memset(z.tr, 0, sizeof(CsTrace));
+	z.tr->day = day;
+}
+
+static void cs_trace_shot(CsZone &z, const IrlCsInput &in, uint16_t shot, uint8_t kind) {
+	irr.cs_dirty = 1;
+	if (!z.tr) return;
+	cs_trace_day(z, in.day);
+	CsTrace &t = *z.tr;
+	if (t.n_shots) t.shots[t.n_shots - 1].open = 0;
+	if (t.n_shots >= IRRIG_CS_SHOTS) { if (t.dropped < 255) t.dropped++; return; }
+	CsShotRec &r = t.shots[t.n_shots++];
+	r.minute = in.minute;
+	r.dur = shot;
+	r.before = cs_pack(in.vwc);
+	r.after = 0;
+	r.vol = -1;
+	r.kind = kind;
+	r.open = 1;
+	uint32_t follow = (uint32_t)shot + z.cfg.gap_s;
+	if (follow > IRRIG_CS_AFTER_MAX) follow = IRRIG_CS_AFTER_MAX;
+	if (follow < (uint32_t)shot + 60) follow = (uint32_t)shot + 60;
+	t.after_until = in.now_s + follow;
+}
+
+/** Inputs of one evaluation; false: the station cannot be steered right now. */
+static bool cs_input(CsZone &z, time_os_t curr_time, IrlCsInput &in) {
+	unsigned char sid = z.sid;
+	if (sid >= os.nstations || station_is_master(sid)) return false;
+	if (os.attrib_dis[sid >> 3] & (1 << (sid & 7))) return false;
+	bool blocked = !os.status.enabled || os.status.pause_state || irrig_leak_lockout();
+	in.now_s = (uint32_t)curr_time;
+	in.day = (uint16_t)(curr_time / 86400UL);
+	in.minute = (uint16_t)((curr_time % 86400UL) / 60);
+	in.vwc = 0; in.ec = 0;
+	in.vwc_ok = sensor_value(z.sn, z.stale_s, &in.vwc);
+	in.ec_ok = sensor_value(z.ecsn, z.stale_s, &in.ec);
+	// blocked: keep the phase and the counters up to date, but never shoot
+	in.zone_busy = blocked || pd.station_qid[sid] != 0xFF || os.is_running(sid);
+	z.last_vwc = in.vwc;
+	z.vwc_ok = in.vwc_ok;
+	if (in.vwc_ok) z.vwc_seen = in.now_s;
+	z.last_ec = in.ec;
+	z.ec_ok = in.ec_ok;
+	return true;
 }
 
 static void cs_second(time_os_t curr_time) {
+	if (irr.cs_dirty && (curr_time % 60) == 37 && !os.status.program_busy) cs_state_save();
 	if (!irr.cs_en || !irr.n_cs) return;
 	if ((curr_time % IRRIG_CS_INTERVAL) != 3) return;
 	if ((ulong)curr_time < 1577836800UL) return; // clock not set yet
-	bool blocked = !os.status.enabled || os.status.pause_state || irrig_leak_lockout();
 
 	for (uint16_t i = 0; i < irr.n_cs; i++) {
 		CsZone &z = irr.cs[i];
-		unsigned char sid = z.sid;
-		if (sid >= os.nstations || station_is_master(sid)) continue;
-		if (os.attrib_dis[sid >> 3] & (1 << (sid & 7))) continue;
-
 		IrlCsInput in;
-		in.now_s = (uint32_t)curr_time;
-		in.day = (uint16_t)(curr_time / 86400UL);
-		in.minute = (uint16_t)((curr_time % 86400UL) / 60);
-		in.vwc = 0; in.ec = 0;
-		in.vwc_ok = sensor_value(z.sn, z.stale_s, &in.vwc);
-		in.ec_ok = sensor_value(z.ecsn, z.stale_s, &in.ec);
-		// blocked: keep the phase and the counters up to date, but never shoot
-		in.zone_busy = blocked || pd.station_qid[sid] != 0xFF || os.is_running(sid);
-		z.last_vwc = in.vwc;
-		z.vwc_ok = in.vwc_ok;
+		if (!cs_input(z, curr_time, in)) continue;
+		unsigned char sid = z.sid;
 
 		uint16_t shot = irl_cs_step(z.cfg, z.st, in);
+
+		// EC of the day
+		if (z.ec_day != in.day) { z.ec_day = in.day; z.ec_sum = 0; z.ec_n = 0; }
+		if (in.ec_ok && in.ec >= 0) { z.ec_sum += in.ec; z.ec_n++; }
+		if (z.ec_n || z.st.night_new) {
+			CsHist *h = cs_hist_day(z, in.day);
+			if (z.ec_n) h->ec100 = (uint16_t)clampl(lroundf(z.ec_sum / z.ec_n * 100.0f), 0, 65534);
+			if (z.st.night_new) h->db10 = z.st.night_db >= 0 ? (int16_t)lroundf(z.st.night_db * 10.0f) : -1;
+		}
+		if (z.st.night_new) { z.st.night_new = 0; irr.cs_dirty = 1; }
+		// the running mean of the EC is written once an hour
+		if (z.ec_n && (curr_time % 3600) == 3) irr.cs_dirty = 1;
+
+		// course of the day
+		cs_trace_day(z, in.day);
+		if (z.tr) {
+			CsTrace &t = *z.tr;
+			if (in.vwc_ok) t.vwc[in.minute / IRRIG_CS_SAMPLE_MIN] = (uint16_t)(cs_pack(in.vwc) + 1);
+			if (t.n_shots && t.shots[t.n_shots - 1].open) {
+				CsShotRec &r = t.shots[t.n_shots - 1];
+				if (in.vwc_ok && cs_pack(in.vwc) > r.after) r.after = cs_pack(in.vwc);
+				if ((int32_t)(in.now_s - t.after_until) >= 0) r.open = 0;
+			}
+		}
+
 		if (shot) {
 			DEBUG_PRINTF("[IRRIG] crop steering: station %d shot %d s (vwc %.1f)\n", sid, shot, in.vwc);
-			cs_start_shot(sid, shot, curr_time);
+			if (cs_start_shot(sid, shot, curr_time)) {
+				cs_trace_shot(z, in, shot, z.st.last_kind);
+			} else {
+				// queue full: the shot did not happen, give it back and try again at the next evaluation
+				if (z.st.shots) z.st.shots--;
+				z.st.has_shot = 0;
+				if (z.st.last_kind == IRL_CS_SHOT_FILL && z.st.fill_left < 255) z.st.fill_left++;
+			}
 		}
 	}
+}
+
+/** Volume of a finished run goes to the shot that caused it. */
+static void cs_station_off(unsigned char sid, uint32_t duration, float volume) {
+	CsZone *z = cs_find(sid);
+	if (!z || !z->tr || !z->tr->n_shots || volume <= 0) return;
+	CsShotRec &r = z->tr->shots[z->tr->n_shots - 1];
+	if (r.vol < 0 && duration <= (uint32_t)r.dur + 5) r.vol = volume;
+}
+
+static uint8_t cs_act_zone(unsigned char sid, CsZone **zone, IrlCsInput &in, bool need_enabled) {
+	CsZone *z = cs_find(sid);
+	if (!z) return IRRIG_CS_ACT_NO_ZONE;
+	if (need_enabled && !irr.cs_en) return IRRIG_CS_ACT_OFF;
+	time_os_t now = os.now_tz();
+	float seen_vwc = z->last_vwc;
+	uint32_t seen = z->vwc_seen;
+	if (!cs_input(*z, now, in)) return IRRIG_CS_ACT_NO_ZONE;
+	// a sensor is not readable for a moment while it is being polled: the
+	// reading of the last evaluation still counts for a minute
+	if (!in.vwc_ok && seen && (uint32_t)now - seen <= 60) {
+		in.vwc = seen_vwc; in.vwc_ok = true;
+		z->last_vwc = seen_vwc; z->vwc_ok = 1;
+	}
+	*zone = z;
+	return IRL_CS_ACT_OK;
+}
+
+uint8_t irrig_cs_shot(unsigned char sid) {
+	CsZone *z = NULL;
+	IrlCsInput in;
+	uint8_t r = cs_act_zone(sid, &z, in, true);
+	if (r != IRL_CS_ACT_OK) return r;
+	if (irrig_leak_lockout()) return IRRIG_CS_ACT_LOCKED;
+	IrlCsState before = z->st;
+	uint8_t why = IRL_CS_ACT_OK;
+	uint16_t shot = irl_cs_manual_shot(z->cfg, z->st, in, &why);
+	if (!shot) return why;
+	if (!cs_start_shot(sid, shot, (time_os_t)in.now_s)) {
+		z->st = before;
+		return IRRIG_CS_ACT_QUEUE_FULL;
+	}
+	DEBUG_PRINTF("[IRRIG] crop steering: station %d manual shot %d s\n", sid, shot);
+	cs_trace_shot(*z, in, shot, IRL_CS_SHOT_MANUAL);
+	return IRL_CS_ACT_OK;
+}
+
+uint8_t irrig_cs_pause(unsigned char sid, long minute) {
+	CsZone *z = cs_find(sid);
+	if (!z) return IRRIG_CS_ACT_NO_ZONE;
+	if (minute < 0) {
+		irl_cs_pause(z->st, 0);
+	} else {
+		if (minute > 1439) minute = 1439;
+		uint32_t now = (uint32_t)os.now_tz();
+		uint32_t until = now - (now % 86400UL) + (uint32_t)minute * 60;
+		if (until <= now) until += 86400UL; // that time has passed today: tomorrow
+		irl_cs_pause(z->st, until);
+	}
+	irr.cs_dirty = 1;
+	return IRL_CS_ACT_OK;
+}
+
+uint8_t irrig_cs_fill(unsigned char sid, bool on) {
+	CsZone *z = NULL;
+	IrlCsInput in;
+	if (!on) {
+		z = cs_find(sid);
+		if (!z) return IRRIG_CS_ACT_NO_ZONE;
+		z->st.fill_left = 0;
+		return IRL_CS_ACT_OK;
+	}
+	uint8_t r = cs_act_zone(sid, &z, in, true);
+	if (r != IRL_CS_ACT_OK) return r;
+	if (irrig_leak_lockout()) return IRRIG_CS_ACT_LOCKED;
+	return irl_cs_fill_start(z->cfg, z->st, in);
+}
+
+bool irrig_cs_trace(unsigned char sid, JsonObject out) {
+	CsZone *z = cs_find(sid);
+	if (!z) return false;
+	uint32_t now = (uint32_t)os.now_tz();
+	uint16_t today = (uint16_t)(now / 86400UL);
+	out["sid"] = z->sid;
+	out["day"] = today;
+	out["now"] = (uint16_t)((now % 86400UL) / 60);
+	out["int"] = IRRIG_CS_SAMPLE_MIN;
+	JsonArray vwc = out["vwc"].to<JsonArray>();
+	JsonArray shots = out["shots"].to<JsonArray>();
+	if (z->tr && z->tr->day == today) {
+		const CsTrace &t = *z->tr;
+		uint16_t last = (uint16_t)((now % 86400UL) / 60 / IRRIG_CS_SAMPLE_MIN);
+		if (last >= IRRIG_CS_SAMPLES) last = IRRIG_CS_SAMPLES - 1;
+		for (uint16_t i = 0; i <= last; i++) {
+			if (t.vwc[i]) vwc.add(round2((t.vwc[i] - 1) / 100.0f));
+			else vwc.add(-1);
+		}
+		for (uint8_t i = 0; i < t.n_shots; i++) {
+			const CsShotRec &r = t.shots[i];
+			JsonArray a = shots.add<JsonArray>();
+			a.add(r.minute);
+			a.add(r.kind);
+			a.add(round2(r.before / 100.0f));
+			if (r.after) a.add(round2(r.after / 100.0f)); else a.add(-1);
+			a.add(r.dur);
+			if (r.vol >= 0) a.add(round2(r.vol)); else a.add(-1);
+		}
+		out["drop"] = t.dropped;
+	}
+	out["tr"] = z->tr ? 1 : 0; // 0: no course of the day for this zone
+	// 7 day history, oldest first: [day, dryback % of peak or -1, EC or -1]
+	JsonArray hist = out["hist"].to<JsonArray>();
+	for (int d = IRRIG_CS_HIST_DAYS - 1; d >= 0; d--) {
+		uint16_t day = (uint16_t)(today - d);
+		for (uint8_t i = 0; i < IRRIG_CS_HIST_DAYS; i++) {
+			const CsHist &h = z->hist[i];
+			if (!h.day || h.day != day) continue;
+			JsonArray a = hist.add<JsonArray>();
+			a.add(h.day);
+			if (h.db10 >= 0) a.add(round2(h.db10 / 10.0f)); else a.add(-1);
+			if (h.ec100 != 0xFFFF) a.add(round2(h.ec100 / 100.0f)); else a.add(-1);
+		}
+	}
+	return true;
 }
 
 // ------------------------------------------------------------------
@@ -857,12 +1253,23 @@ void irrig_ext_get(const char *section, JsonObject out) {
 			o["max"] = z.cfg.max_shots;
 			o["ecm"] = round2(z.cfg.ec_max);
 			o["ecb"] = z.cfg.ec_boost_pct;
+			o["str"] = z.cfg.strategy;
+			o["dbl"] = z.cfg.db_lo;
+			o["dbh"] = z.cfg.db_hi;
+			o["fmax"] = z.cfg.fill_max;
 			// state
 			o["ph"] = z.st.phase;
 			o["n"] = z.st.shots;
 			o["ok"] = z.vwc_ok;
 			o["vwc"] = round2(z.last_vwc);
 			o["peak"] = round2(z.st.vwc_peak);
+			o["ecok"] = z.ec_ok;
+			o["ecv"] = z.ec_ok ? round2(z.last_ec) : 0;
+			o["pk1"] = round2(z.st.peak_prev);                             // peak of the day before
+			o["ndb"] = z.st.night_db >= 0 ? round2(z.st.night_db) : -1;    // dryback of the last night [% of pk1]
+			o["dbr"] = irl_cs_dryback_rating(z.cfg, z.st.night_db);        // -1 below, 0 inside, 1 above the target, 2 not rated
+			o["pau"] = (unsigned long)z.st.pause_until;                    // paused until (local time), 0 = not paused
+			o["fill"] = z.st.fill_left;                                    // shots left of a running fill
 			o["db"] = (z.vwc_ok && z.st.vwc_peak > z.last_vwc) ? round2(z.st.vwc_peak - z.last_vwc) : 0; // dryback [% VWC]
 			o["next"] = z.st.has_shot ? (unsigned long)z.st.next_shot_time : 0UL;
 		}

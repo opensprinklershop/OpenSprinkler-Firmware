@@ -101,5 +101,22 @@ void irrig_wb_step_now();
 /** Leak: clear a pending alarm and the lockout. */
 void irrig_leak_clear();
 
+// Crop steering interventions. They return IRL_CS_ACT_* of irrigation_logic.h
+// or one of the codes below; 0 = done.
+#define IRRIG_CS_ACT_NO_ZONE    100  // station is not a crop steering zone
+#define IRRIG_CS_ACT_OFF        101  // crop steering is switched off
+#define IRRIG_CS_ACT_LOCKED     102  // leak lockout
+#define IRRIG_CS_ACT_QUEUE_FULL 103  // no free slot in the run queue
+/** Shot now: counts as a shot of the day and restarts the pause between shots. */
+uint8_t irrig_cs_shot(unsigned char sid);
+/** Pause the zone until the given minute of the day (today, or tomorrow when
+ *  that time has passed); minute < 0 resumes. */
+uint8_t irrig_cs_pause(unsigned char sid, long minute);
+/** Start (on) or stop "fill to target". */
+uint8_t irrig_cs_fill(unsigned char sid, bool on);
+/** Course of the day of one zone: VWC samples, shot list, 7 day history.
+ *  Returns false when the station is not a crop steering zone. */
+bool irrig_cs_trace(unsigned char sid, ArduinoJson::JsonObject out);
+
 #endif // OS_ENABLE_IRRIGATION_EXT
 #endif // _IRRIGATION_EXT_H

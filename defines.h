@@ -116,6 +116,7 @@ typedef unsigned long ulong;
 #define FLOWCNT_FILENAME      "flowcnt.dat"  // flow pulse counter saved across a software reboot
 #define IRRIG_CONFIG_FILENAME "irrig.json"   // water balance / leak detection / crop steering configuration
 #define IRRIG_STATE_FILENAME  "irrigst.dat"  // water balance state (depletion per zone)
+#define IRRIG_CS_STATE_FILENAME "irrigcs.dat" // crop steering state (counters, pause, 7 day history)
 #else
 #define IOPTS_FILENAME        "/iopts.dat"   // integer options data file
 #define SOPTS_FILENAME        "/sopts.dat"   // string options data file
@@ -131,6 +132,7 @@ typedef unsigned long ulong;
 #define FLOWCNT_FILENAME      "/flowcnt.dat"  // flow pulse counter saved across a software reboot
 #define IRRIG_CONFIG_FILENAME "/irrig.json"   // water balance / leak detection / crop steering configuration
 #define IRRIG_STATE_FILENAME  "/irrigst.dat"  // water balance state (depletion per zone)
+#define IRRIG_CS_STATE_FILENAME "/irrigcs.dat" // crop steering state (counters, pause, 7 day history)
 #endif
 
 /** EN 18031-1 (RED 2014/53/EU Art. 3.3 d) compliance measures.
