@@ -355,14 +355,15 @@ struct CsStateRec {
 };
 
 static void cs_state_save() {
-	irr.cs_dirty = 0;
 	if (!irr.n_cs) {
+		irr.cs_dirty = 0;
 		if (file_exists(IRRIG_CS_STATE_FILENAME)) remove_file(IRRIG_CS_STATE_FILENAME);
 		return;
 	}
 	size_t len = sizeof(CsStateHeader) + irr.n_cs * sizeof(CsStateRec);
 	uint8_t *buf = (uint8_t*)calloc(1, len);
-	if (!buf) return;
+	if (!buf) return;  // keep cs_dirty set: retried on the next save slot
+	irr.cs_dirty = 0;
 	CsStateHeader *h = (CsStateHeader*)buf;
 	h->magic = IRRIG_CS_STATE_MAGIC;
 	h->n = irr.n_cs;

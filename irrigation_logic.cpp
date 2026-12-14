@@ -359,6 +359,9 @@ uint16_t irl_cs_manual_shot(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInpu
 uint8_t irl_cs_fill_start(const IrlCsCfg &cfg, IrlCsState &st, const IrlCsInput &in) {
 	uint8_t r = cs_act_check(cfg, st, in);
 	if (r != IRL_CS_ACT_OK) return r;
+	// Same rule as the manual shot: a running, queued or blocked zone is no
+	// "done", the reply would otherwise promise watering that does not come
+	if (in.zone_busy) return IRL_CS_ACT_BUSY;
 	if (in.vwc >= cfg.vwc_target) return IRL_CS_ACT_AT_TARGET;
 	st.fill_left = cfg.fill_max ? cfg.fill_max : 1;
 	return IRL_CS_ACT_OK;

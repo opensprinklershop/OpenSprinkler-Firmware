@@ -412,6 +412,10 @@ static void test_crop_steering_main() {
 		IrlCsInput in; memset(&in, 0, sizeof(in));
 		in.day = 600; in.now_s = 600u * 86400 + 18 * 3600; in.minute = 18 * 60; in.vwc = 30; in.vwc_ok = true;
 		CHECK(irl_cs_step(cfg, st, in) == 0);                        // dryback: nothing on its own
+		in.zone_busy = true;                                         // zone runs or is blocked
+		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_BUSY);
+		CHECK(st.fill_left == 0);
+		in.zone_busy = false;
 		CHECK(irl_cs_fill_start(cfg, st, in) == IRL_CS_ACT_OK);
 		CHECK(st.fill_left == 3);
 		CHECK(irl_cs_step(cfg, st, in) == 30 && st.last_kind == IRL_CS_SHOT_FILL);
