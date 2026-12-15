@@ -2,7 +2,7 @@
 
 OpenSprinklerPro to rozszerzony zestaw funkcji dla sterowników OpenSprinkler, zaprojektowany dla instalacji wymagających nowoczesnej integracji radiowej, zaawansowanych czujników, aktualizacji online, dostępu do asystentów AI (poprzez protokół MCP) oraz kompleksowego monitorowania urządzeń. Rozszerzenie bazuje na standardowych funkcjach nawadniania: sekcjach (strefach), harmonogramach (programach), korektach pogodowych, historii pracy i zdalnym dostępie (przeglądarka / aplikacja mobilna).
 
-Oprogramowanie OpenSprinklerShop (w tym rozszerzenia OpenSprinklerPro) posiada własną, niezależną numerację wersji firmware od głównej gałęzi (upstream). Obecna stabilna wersja firmware OpenSprinklerShop to **2.4.0(230)**.
+Oprogramowanie OpenSprinklerShop (w tym rozszerzenia OpenSprinklerPro) posiada własną, niezależną numerację wersji firmware od głównej gałęzi (upstream). Obecna stabilna wersja firmware OpenSprinklerShop to **2.4.0(231)**.
 
 ## Przegląd funkcji
 
@@ -37,7 +37,7 @@ Uwagi:
 - Obsługa Zigbee wymaga kontrolera ESP32-C5 oraz włączonej flagi `OS_ENABLE_ZIGBEE`.
 - Czujniki BLE wymagają ESP32 oraz flagi `OS_ENABLE_BLE`; starszy układ ESP8266 nie obsługuje technologii Bluetooth.
 
-Zobacz również: [Dodatek techniczny API](pro-api-endpoints-pl.md) (opcjonalny), [CHANGELOG](CHANGELOG.md).
+Zobacz również: [Dodatek techniczny API](pro-api-endpoints.md) (opcjonalny), [CHANGELOG](CHANGELOG.md).
 
 ## Interfejs użytkownika i zrzuty ekranu (Screenshots)
 

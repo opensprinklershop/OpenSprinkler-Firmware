@@ -107,6 +107,13 @@ Adresse. Empfohlene Belegung:
 3. Neue Adresse in **Modbus-ID** eintragen und **Legen Sie die SMT100-Modbus-ID fest** (Set SMT100 Modbus ID) drücken, bestätigen.
 4. Sensorkabel mit der Adresse beschriften, nächsten Sensor anschließen, wiederholen.
 
+!!! tip "Ab Firmware 2.4.0(231): Adresse eines einzelnen Sensors ändern"
+    Ein Sensor mit bekannter aktueller Adresse lässt sich umadressieren, während die anderen
+    Sensoren angeschlossen bleiben: mit dem **Sensor-Assistenten** der App (Auswahl *Sensor hat eine
+    bekannte Adresse*) oder `/sa?pw=...&nr=<Sensor>&id=<neu>&from=<aktuell>`. Nur der Rundruf für einen
+    Sensor im Werkszustand oder mit unbekannter Adresse verlangt weiterhin, dass er allein am Bus hängt.
+    Für den SMT100 im Substrat legt der Assistent auch den Substratfeuchte-Sensor an, siehe [Crop Steering](crop-steering-de.md).
+
 ### 5.2 Sensoren anlegen
 
 | Name (Beispiel) | Typ | Modbus-ID | Intervall |

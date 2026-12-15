@@ -2,7 +2,7 @@
 
 This addendum documents firmware endpoints and platform details that were added after the original 2.2.1 manual pages.
 
-The OpenSprinklerShop firmware, including OpenSprinklerPro, uses its own firmware version numbering independent of upstream OpenSprinkler releases. Current OpenSprinklerShop firmware version: **2.4.0(230)**.
+The OpenSprinklerShop firmware, including OpenSprinklerPro, uses its own firmware version numbering independent of upstream OpenSprinkler releases. Current OpenSprinklerShop firmware version: **2.4.0(231)**.
 
 ## Platform corrections
 
@@ -16,7 +16,7 @@ The OpenSprinklerShop firmware, including OpenSprinklerPro, uses its own firmwar
 | `/tg`, `/tl`, `/ta`, `/tc`, `/tx` | ESP32 | HTTPS certificate and ACME/Let's Encrypt management. |
 | `/rk`, `/rp`, `/ru` | ESP32 with `ENABLE_RAINMAKER` | ESP RainMaker status, provisioning and unlink/reset flows. |
 | `/jm`, `/mm` | ESP32 with `ENABLE_MATTER` | Matter pairing information and commissioning window. `/jm` also reads and sets the presentation options `stn`, `flow`, `irr`. |
-| `/wb`, `/lk`, `/cg`, `/fs` | ESP32, OSPi | Water balance per zone, leak detection, crop steering, flow statistics per station. Not on the ESP8266. See [Water balance, leak detection, flow statistics and crop steering](irrigation-extensions.md). |
+| `/wb`, `/lk`, `/cg`, `/fs` | ESP32, OSPi | Water balance per zone, leak detection, crop steering, flow statistics per station. Not on the ESP8266. See [Water balance](water-balance.md), [Crop steering](crop-steering.md) and [Leak detection, flow statistics, Matter](irrigation-extensions.md). |
 | `/bd`, `/bs`, `/bc` | ESP32 with `OS_ENABLE_BLE` | BLE scan and discovered-device management. |
 | `/ir`, `/iw`, `/zj`, `/zs`, `/zg`, `/zd`, `/zo`, `/zc` | ESP32-C5 with Zigbee/IEEE 802.15.4 support | Radio mode and Zigbee gateway/client endpoints. |
 
@@ -34,13 +34,13 @@ Measures required by RED 2014/53/EU Art. 3.3 d (EN 18031-1). Disable with `-D EN
 
 ## Water balance, leak detection, crop steering, flow statistics (firmware 2.4.0(231) and later, ESP32 and OSPi)
 
-All four are off until configured; keys, defaults and state fields are described in [irrigation-extensions.md](irrigation-extensions.md) ([German](irrigation-extensions-de.md)).
+All four are off until configured; keys, defaults and state fields are described in [Water balance](water-balance.md), [Crop steering](crop-steering.md) and [Leak detection, flow statistics, Matter](irrigation-extensions.md).
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /wb?pw=...` | Water balance (FAO-56): configuration and state per zone. `&json={...}` replaces the configuration, `&et0=x&rain=y` feeds today's values in mm, `&sid=n&d=x` sets the depletion of a zone, `&step=1` closes the day now. |
 | `GET /lk?pw=...` | Leak detection: thresholds, delays, actions and alarm state. `&json={...}` replaces the configuration, `&clr=1` clears alarm and lockout. |
-| `GET /cg?pw=...` | Crop steering by VWC/EC: zones, phases and shot counters. `&json={...}` replaces the configuration. |
+| `GET /cg?pw=...` | Crop steering by VWC/EC: zones, phases and shot counters. `&json={...}` replaces the configuration.  `&sid=n&shot=1` shot now, `&pause=<minute of day>` / `pause=-1` pause and resume, `&fill=1` / `fill=0` fill to target, `&trace=1` course of the day and 7-day history of one table. |
 | `GET /fs?pw=...&hist=n` or `&start=..&end=..[&sid=n]` | Runs, run time, water volume and mean flow per station over the period, summed from the station log. |
 | `GET /jl?pw=...` | Station records carry the metered volume of the run as sixth field when a flow sensor is configured (all platforms). |
 | `GET /jm?pw=...&stn=0\|1&flow=0\|1&irr=0\|1` | Matter variant: stations as On/Off Plug-in Unit instead of Water Valve, Flow Sensor endpoint, Irrigation System endpoint (Matter 1.5). Reported as `opts`; active after a restart. |

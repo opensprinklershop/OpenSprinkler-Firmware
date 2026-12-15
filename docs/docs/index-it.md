@@ -3,7 +3,7 @@
 Questo sito contiene la documentazione del firmware OpenSprinkler e delle estensioni OpenSprinklerPro mantenute da OpenSprinklerShop.
 
 !!! info "Versione firmware OpenSprinklerShop"
-    Il firmware OpenSprinklerShop, incluso OpenSprinklerPro, usa una propria numerazione di versione indipendente dalla linea firmware OpenSprinkler upstream. La versione firmware OpenSprinklerShop attuale è **2.4.0(230)**.
+    Il firmware OpenSprinklerShop, incluso OpenSprinklerPro, usa una propria numerazione di versione indipendente dalla linea firmware OpenSprinkler upstream. La versione firmware OpenSprinklerShop attuale è **2.4.0(231)**.
 
 !!! tip "Aggiornamenti del firmware e Portale"
     I download del firmware, gli archivi, i changelog e le linee guida per l'aggiornamento sono ospitati sul [portale di aggiornamento OpenSprinklerShop](https://opensprinklershop.de/upgrade).
@@ -24,6 +24,7 @@ Questo sito contiene la documentazione del firmware OpenSprinkler e delle estens
 | Collegare un nuovo dispositivo | [Schema di cablaggio delle zone](2.2.1/221_4_manual_it.md#zone-wiring-diagram), poi [Installazione e hardware](2.2.1/221_4_manual_it.md#installazione) per la prima configurazione WiFi/Ethernet |
 | Creare zone e programmi | [Schede stazione](2.2.1/221_4_manual_it.md#station-cards), [Programmi](2.2.1/221_4_manual_it.md#programs) |
 | Usare meteo, sensori e flusso | [Regolazione meteo](2.2.1/221_4_manual_it.md#weather-adjustment), [Sensori](2.2.1/221_4_manual_it.md#sensor-setup), [FYTA](fyta-sensors.md) |
+| Irrigare solo quando serve, Crop Steering nel substrato | [Bilancio idrico per zona](water-balance-it.md), [Crop Steering](crop-steering-it.md), [Rilevamento perdite e consumo d’acqua](irrigation-extensions-it.md) |
 | Accesso remoto e notifiche | [Integrazione](2.2.1/221_4_manual_it.md#integration), [notifiche Pro](opensprinklerpro_it.md#eventi-di-notifica) |
 | OpenSprinklerPro, Zigbee, Matter, BLE, RainMaker, MCP | [Estensione OpenSprinklerPro](opensprinklerpro_it.md), [Server MCP](mcp-server-it.md) |
 | Diagnostica | [Troubleshooting](troubleshooting-it.md), menu laterale -> **Diagnostica di sistema** |

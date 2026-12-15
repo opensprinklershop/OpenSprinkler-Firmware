@@ -2,7 +2,7 @@
 
 Az OpenSprinklerPro egy kibővített funkciókészlet az OpenSprinkler öntözésvezérlőkhöz, amelyek modern rádiós integrációkat, fejlettebb érzékelőket, online frissítéseket, valamint AI/MCP hozzáférést és komplex eszköz-felügyeletet igényelnek. Az alapvető OpenSprinkler funkciókra épül: zónák, programok, időjáráshoz való igazítás (Weather Adjustment), naplózás és távoli elérés az applikáción/böngészőn keresztül.
 
-Az OpenSprinklerShop saját szoftverága (Firmware), amely tartalmazza az OpenSprinklerPro kiterjesztéseket is, az upstream verzióktól független verziószámozást használ. A jelenlegi OpenSprinklerShop firmware verzió: **2.4.0(230)**.
+Az OpenSprinklerShop saját szoftverága (Firmware), amely tartalmazza az OpenSprinklerPro kiterjesztéseket is, az upstream verzióktól független verziószámozást használ. A jelenlegi OpenSprinklerShop firmware verzió: **2.4.0(231)**.
 
 ## Áttekintés
 
@@ -37,7 +37,7 @@ Megjegyzések:
 - A Zigbee végpontokhoz ESP32-C5 és `OS_ENABLE_ZIGBEE` opció szükséges.
 - A BLE végpontokhoz ESP32 és `OS_ENABLE_BLE` szükséges; az ESP8266 nem támogatja a BLE-t.
 
-Lásd még: [API kiegészítések](pro-api-endpoints-hu.md) (opcionális), [CHANGELOG](CHANGELOG.md).
+Lásd még: [API kiegészítések](pro-api-endpoints.md) (opcionális), [CHANGELOG](CHANGELOG.md).
 
 ## Felhasználói felület (UI) és mobil képernyőfotók
 

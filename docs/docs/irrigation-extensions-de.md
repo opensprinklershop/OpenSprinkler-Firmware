@@ -1,25 +1,27 @@
-# Wasserbilanz, Leckerkennung, Durchfluss-Statistik und Crop Steering
+# Leckerkennung, Durchfluss-Statistik, Substrat-Sensor und Matter
+
+Die **Wasserbilanz** und **Crop Steering** haben eigene Seiten: [Wasserbilanz je Zone](water-balance-de.md) und [Crop Steering](crop-steering-de.md). Diese Seite beschreibt die übrigen Erweiterungen von 2.4.0(231) und die technischen Einzelheiten des Substratfeuchte-Sensors.
 
 Ab Firmware 2.4.0(231), **ESP32 (OpenSprinkler Pro) und OSPi/Linux**. Auf dem ESP8266 (OS 3.x) gibt es davon nur die Wassermenge im Stationslog.
 
 Alle Funktionen sind **aus, bis sie eingerichtet werden**. Ein Update behält Programme, Optionen und Logs; ohne Konfiguration verhält sich der Controller wie bisher. Die Konfiguration liegt in `irrig.json`, der Stand der Wasserbilanz in `irrigst.dat`.
 
 !!! note "Versionen"
-    **Firmware:** ab 2.4.0(231). Diese Version ist noch nicht veröffentlicht (Stand Dezember 2026); veröffentlicht ist 2.4.0(230). **App:** Die unten gezeigten Seiten kommen mit der App-Version, die auf 2.4.236 folgt. Die Menüeinträge erscheinen nur, wenn der Controller die Funktionen unterstützt. Auf einem ESP32-C5 (OpenSprinkler Pro) getestet; OSPi wurde nur übersetzt.
+    **Firmware:** ab 2.4.0(231). **App:** Die unten gezeigten Seiten kommen mit der App-Version, die auf 2.4.236 folgt. Die Menüeinträge erscheinen nur, wenn der Controller die Funktionen unterstützt. Auf einem ESP32-C5 (OpenSprinkler Pro) getestet; OSPi wurde nur übersetzt.
 
 ## Bedienung in der App
 
-Seitenmenü → **Erweitert**: *Wasserbilanz*, *Leckage-Erkennung*, *Crop Steering* und *Wasserverbrauch je Kreis*.
+- **Hauptfunktionen** (Seitenmenü → **Erweitert** → *Hauptfunktionen*): Hier werden *Zonen und Programme*, *Crop Steering*, *Wasserbilanz* und *Sensoren* ausgewählt. Die Auswahl schaltet Wasserbilanz bzw. Crop Steering im Controller ein oder aus und legt fest, was die Startseite zeigt; Wasserbilanz und Crop Steering werden von der Startseite aus geöffnet.
+- **Leckage-Erkennung**: Seitenmenü → **Erweitert** → *Leckage-Erkennung*.
+- **Wasserverbrauch je Kreis**: Menü unten rechts auf der Startseite.
+- **Crop Steering einrichten**: von der Crop-Steering-Seite aus (*Tische und Phasen einrichten*); nur bei Firmware ohne Crop-Steering-Seite steht der Eintrag im Seitenmenü.
+
+Die Bildschirmfotos zeigen die deutsche Oberfläche.
 
 | Seite | Ansicht |
 |---|---|
-| Seitenmenü mit den neuen Einträgen | ![Seitenmenü](assets/screenshots/pro/de/irrigation-menu.png){ .mobile-screenshot } |
-| **Wasserbilanz**: Wetterdaten des Tages, je Zone Defizit mit Schwelle und TAW, Laufzeit zum Auffüllen, Einstellungen | ![Wasserbilanz](assets/screenshots/pro/de/irrigation-water-balance.png){ .mobile-screenshot } |
-| Zone der Wasserbilanz bearbeiten | ![Zone bearbeiten](assets/screenshots/pro/de/irrigation-water-balance-zone.png){ .mobile-screenshot } |
 | **Leckage-Erkennung**: aktueller Zustand, Schwellen, Verzögerungen, Aktionen | ![Leckage-Erkennung](assets/screenshots/pro/de/irrigation-leak.png){ .mobile-screenshot } |
 | Alarm mit **Quittieren** (Beispielanzeige) | ![Leckalarm](assets/screenshots/pro/de/irrigation-leak-alarm.png){ .mobile-screenshot } |
-| **Crop Steering**: Zonen mit Zeitfenster P1/P2/Ende, Phase und Gaben des Tages | ![Crop Steering](assets/screenshots/pro/de/irrigation-crop-steering.png){ .mobile-screenshot } |
-| Crop-Steering-Zone bearbeiten | ![Crop-Steering-Zone](assets/screenshots/pro/de/irrigation-crop-steering-zone.png){ .mobile-screenshot } |
 | **Wasserverbrauch je Kreis**: Läufe, Laufzeit, Menge und mittlerer Durchfluss (Beispielwerte) | ![Wasserverbrauch](assets/screenshots/pro/de/irrigation-water-use.png){ .mobile-screenshot } |
 | Protokoll: Spalte *Wassermenge* mit der gemessenen Menge je Lauf | ![Protokoll](assets/screenshots/pro/de/irrigation-log-volume.png){ .mobile-screenshot } |
 | Matter-Variante: Gerätetypen im Matter-Dialog (Beispielanzeige) | ![Matter-Optionen](assets/screenshots/pro/de/irrigation-matter-options.png){ .mobile-screenshot } |
@@ -90,130 +92,16 @@ Stand (`st`): `alarm` (0 keiner, 1 Leerlauf, 2 zu hoch, 3 zu niedrig), `lock`, `
 
 ## 3. Wasserbilanz je Zone (`/wb`)
 
-Tägliche Bodenwasserbilanz nach FAO-56: Das Defizit der Wurzelzone `Dr` (mm) jeder eingerichteten Zone wächst um `ET0 × Kc` und sinkt um wirksamen Niederschlag und Beregnung. Startet ein Programm mit **eingeschalteter Wetteranpassung**, läuft eine verwaltete Zone genau so lange, wie zum Auffüllen des Defizits nötig ist, oder wird ausgelassen, solange das Defizit unter dem erlaubten Wert liegt. Für diese Zonen ersetzt die Bilanz die prozentuale Skalierung (Wetter- und Sensoranpassung), damit Regen und Verdunstung nicht doppelt zählen; eine Bewässerungsbeschränkung gilt weiter. Programme ohne Wetteranpassung, manuelle Läufe und Einmal-Programme bleiben unverändert.
-
-Globale Schlüssel:
-
-| Schlüssel | Standard | Bedeutung |
-|---|---|---|
-| `en` | 0 | 1 = Wasserbilanz ein |
-| `et0` | 0 | Sensornummer, die ET0 in mm/Tag liefert (z. B. Sensortyp 109 „Wetterdienst ETO“) |
-| `rain` | 0 | Sensornummer, die den Niederschlag des Tages liefert (z. B. Typ 106, mm); der höchste Wert des Tages zählt |
-| `temp` | 0 | Lufttemperatur-Sensor für den Ersatzweg: ohne ET0-Sensor ergibt sich ET0 aus Tagesminimum und -maximum nach Hargreaves-Samani (braucht den Gerätestandort) |
-| `et0d` | 0 | ET0 in mm/Tag, wenn keine Quelle liefert; 0 = an dem Tag keine Verdunstung |
-| `reff` | 80 | wirksamer Anteil des Niederschlags in Prozent |
-| `zones` | [] | Liste der verwalteten Zonen |
-
-Je Zone:
-
-| Schlüssel | Standard | Bedeutung |
-|---|---|---|
-| `sid` | – | Stationsindex (ab 0) |
-| `kc` | 1.0 | Pflanzenkoeffizient (Rasen etwa 0,8) |
-| `pr` | 0 | Niederschlagsrate der Zone in mm/h. Ohne sie wird die Zone nicht verändert. |
-| `area` | 0 | beregnete Fläche in m². Mit Fläche und Durchflusssensor ist die Beregnungsgabe gemessene Menge (Liter) / Fläche statt Laufzeit × `pr`. |
-| `fc`, `wp` | 30, 12 | Feldkapazität und Welkepunkt in % VWC |
-| `root` | 200 | Wurzeltiefe in mm; TAW = (fc − wp)/100 × root |
-| `mad` | 50 | erlaubtes Defizit in Prozent von TAW; darunter wird der Lauf ausgelassen |
-| `eff` | 80 | Wirkungsgrad der Beregnung in Prozent |
-| `max` | 100 | Obergrenze der Laufzeit in Prozent der programmierten Zeit (0 = keine) |
-| `sn` | 0 | Nummer des Bodenfeuchtesensors (VWC in %, z. B. Truebner SMT100) |
-| `sw` | 100 | Gewicht des Sensors in Prozent: Defizit = Modell × (1 − sw) + (fc − VWC)/100 × root × sw. Messwerte älter als 6 h werden ignoriert. |
-
-Beispiel (Rasen, SMT100 als Sensor 3, ET0 von Sensor 10, Regen von Sensor 11):
-
-```
-GET /wb?pw=...&json={"en":1,"et0":10,"rain":11,"zones":[{"sid":0,"kc":0.8,"pr":15,"fc":30,"wp":12,"root":150,"sn":3}]}
-```
-
-Der Tag wird um Mitternacht Ortszeit abgeschlossen. Stand je Zone: `d` Defizit jetzt, `dm` Defizit laut Modell, `taw`, `raw` (Schwelle), `sok` (Sensor verwendet), `rt` (Laufzeit in Sekunden, die jetzt auffüllen würde), `lmm`/`lt` (letzte Beregnung). Globaler Stand `st`: `et0`, `rain`, `src` des letzten Tagesschritts (0 keine, 1 Sensor, 2 Hargreaves, 3 manuell, 4 Standardwert), `cet0`/`crain` heute gesammelt. Der Wert -1 heißt: heute noch nichts erfasst. Direkt nach einem Neustart ist `sok` 0, bis der Bodenfeuchtesensor wieder gelesen wurde; so lange gilt das Defizit laut Modell.
-
-Weitere Parameter: `&et0=4.2&rain=0` gibt die Tageswerte von Hand vor (für einen Tag, hat Vorrang vor den Sensoren), `&sid=0&d=12.5` setzt das Defizit einer Zone, `&step=1` schließt den Tag sofort ab (Test).
+Tägliche Bodenwasserbilanz nach FAO-56 je Zone; Programme mit Wetteranpassung lassen eine verwaltete Zone aus, solange das Defizit unter der Schwelle liegt, und füllen es sonst genau auf. Anleitung, Richtwerte, Rechenbeispiel und API: **[Wasserbilanz je Zone](water-balance-de.md)**.
 
 ## 4. Crop Steering (`/cg`)
 
-Bewässerung nach Substratfeuchte (VWC) in Phasen, für Gewächshaus- und Topfkulturen. Je Zone und Tag:
+Bewässerung nach Substratfeuchte (VWC) in den Phasen P1 Sättigung, P2 Erhaltung und Dryback, mit Strategie (vegetativ/generativ), Eingriffen, Tagesverlauf und 7-Tage-Historie. Anleitung, Sensor-Assistent und API: **[Crop Steering](crop-steering-de.md)**.
 
-- **Dryback** (außerhalb des Fensters): keine Bewässerung.
-- **P1 Sättigung** (ab `p1`): Shots, bis `vt` erreicht ist, längstens bis `p2`.
-- **P2 Erhaltung** (bis `p3`): ein Shot, sobald die VWC unter `vm` fällt.
+## Substrat-Feuchte aus der Permittivität (Sensortyp 70) { #substrate-moisture-sensor-type-70 }
 
-| Schlüssel | Standard | Bedeutung |
-|---|---|---|
-| `en` | 0 | 1 = Crop Steering ein (global) |
-| `sid` | – | Stationsindex (ab 0) |
-| `sn` | 0 | Nummer des VWC-Sensors (%) |
-| `ec` | 0 | Nummer des EC-Sensors, 0 = keiner |
-| `p1`, `p2`, `p3` | 480, 660, 960 | Minuten nach Mitternacht: Beginn P1, spätester Beginn P2, Ende des Fensters. Das Fenster darf nicht über Mitternacht reichen. |
-| `vt`, `vm` | 45, 40 | Ziel-VWC und Erhaltungsschwelle in % |
-| `shot` | 30 | Shot-Größe in Sekunden |
-| `gap` | 900 | Pause nach einem Shot in Sekunden |
-| `max` | 20 | höchstens so viele Shots pro Tag (0 = keine Grenze) |
-| `ecm` | 0 | EC-Grenze; ab ihr wird der Shot vergrößert und das Substrat auf `vt` gehalten (Spülen). 0 = EC nicht verwendet |
-| `ecb` | 25 | Vergrößerung des Shots in Prozent, solange die EC zu hoch ist |
-| `stale` | 1800 | Messwerte, die älter sind als so viele Sekunden, werden nicht verwendet |
-| `str` | 0 | Strategie: 0 = keine, 1 = vegetativ, 2 = generativ. Legt das Zielband für den Dryback über Nacht fest |
-| `dbl`, `dbh` | 10/20 bzw. 25/35 | untere und obere Grenze des Dryback-Ziels in % des Tageshöchstwerts. Standard 10–20 (vegetativ, keine Strategie) bzw. 25–35 (generativ) |
-| `fmax` | 6 | höchstens so viele Shots in einem Lauf „Zum Ziel auffüllen" (1–30) |
+Bedienung, Substrate, Kalibrierung und Einbau aus Anwendersicht: [Crop Steering, Abschnitt 6](crop-steering-de.md#substrate-sensor). Hier die Schlüssel und das Modell.
 
-Beispiel: `GET /cg?pw=...&json={"en":1,"zones":[{"sid":2,"sn":5,"p1":480,"p2":660,"p3":960,"vt":45,"vm":40,"shot":30,"gap":900}]}`
-
-Ohne gültigen VWC-Wert gibt es keinen Shot. Keine Shots, solange der Controller deaktiviert oder pausiert ist oder ein Leckalarm sperrt. Shots erscheinen im Log mit Programmnummer 253 (dieselbe Nummer wie bei Sensor-Monitoren). Eine gesteuerte Zone nicht zusätzlich in ein Programm aufnehmen.
-
-Stand je Zone in der Antwort:
-
-| Feld | Bedeutung |
-|---|---|
-| `ph` | Phase: 0 Dryback, 1 P1, 2 P2 |
-| `n` | Shots heute (automatische, manuelle und Auffüll-Shots) |
-| `ok`, `vwc` | gültiger Messwert vorhanden, VWC in % |
-| `peak`, `db` | Höchstwert heute und bisheriger Dryback in %-Punkten VWC |
-| `next` | frühester Zeitpunkt des nächsten Shots (Ortszeit als Epoch-Sekunden), 0 = noch kein Shot |
-| `ecok`, `ecv` | gültiger EC-Wert vorhanden, EC |
-| `pk1` | Höchstwert des Vortags |
-| `ndb` | Dryback der letzten Nacht in % des Vortags-Höchstwerts, -1 = nicht bekannt |
-| `dbr` | Lage von `ndb` zum Zielband: -1 darunter, 0 im Band, 1 darüber, 2 nicht bewertet |
-| `pau` | pausiert bis (Ortszeit als Epoch-Sekunden), 0 = nicht pausiert |
-| `fill` | verbleibende Shots eines laufenden Auffüllens, 0 = keins |
-
-### Strategie und Dryback über Nacht
-
-Der Dryback der Nacht ist der Höchstwert des Vortags gegen die VWC zu Beginn von P1, in Prozent des Höchstwerts. Er wird einmal am Tag festgestellt, vor dem ersten Shot und innerhalb der ersten Stunde von P1; fehlt dann der Messwert oder gab es vorher schon einen Shot, bleibt die Nacht unbewertet (`ndb` = -1). Die Strategie legt nur das Zielband fest, gegen das dieser Wert bewertet wird (`dbr`). Sie verändert **keine** Parameter von P2: Shot-Größe, Erhaltungsschwelle und Ende des Fensters stellt der Anwender weiter selbst ein. Wer einen kräftigeren Dryback will, legt `p3` früher oder senkt `vm`; für einen geringeren umgekehrt.
-
-### Eingriffe
-
-| Aufruf | Wirkung |
-|---|---|
-| `/cg?pw=...&sid=2&shot=1` | Shot jetzt. Zählt als Shot des Tages und startet die Pause neu; die laufende Pause wird nicht abgewartet. Auch außerhalb des Fensters möglich |
-| `/cg?pw=...&sid=2&pause=1080` | Zone bis 18:00 pausieren (Minute des Tages; ist die Uhrzeit heute vorbei, gilt sie für morgen). Die Messung läuft weiter, ein laufendes Auffüllen endet |
-| `/cg?pw=...&sid=2&pause=-1` | fortsetzen |
-| `/cg?pw=...&sid=2&fill=1` | zum Ziel auffüllen: Shots im Abstand der Pause, bis `vt` erreicht ist, höchstens `fmax` Shots, auch außerhalb des Fensters. Endet am Tageswechsel |
-| `/cg?pw=...&sid=2&fill=0` | Auffüllen abbrechen |
-
-Die Antwort ist die Konfiguration mit Stand, ergänzt um `"act":{"sid":2,"r":0}`. `r` = 0: ausgeführt. Sonst der Grund: 1 kein gültiger Messwert, 2 Zone läuft oder Controller deaktiviert/pausiert, 3 Shots des Tages aufgebraucht (`max`), 4 Zone pausiert, 5 Shot-Größe 0, 6 Ziel schon erreicht, 100 Station ist keine Crop-Steering-Zone, 101 Crop Steering ausgeschaltet, 102 Leckalarm sperrt, 103 Warteschlange voll.
-
-### Tagesverlauf und 7-Tage-Verlauf
-
-`/cg?pw=...&sid=2&trace=1` liefert für eine Zone:
-
-```json
-{"sid":2,"day":20801,"now":822,"int":5,
- "vwc":[41.2,41.1,-1,41.0],
- "shots":[[480,1,38.4,39.6,30,0.72],[822,3,41.9,-1,30,-1]],
- "drop":0,"tr":1,
- "hist":[[20795,27,3.0],[20801,28.4,3.1]]}
-```
-
-- `vwc`: ein Wert je `int` Minuten ab 0:00 bis jetzt, -1 = kein Messwert.
-- `shots`: `[Minute, Art, VWC vorher, VWC nachher, Dauer in s, Menge]`. Art: 1 P1, 2 P2, 3 manuell, 4 Auffüllen. „VWC nachher" ist der höchste Wert innerhalb von Shot plus Pause (höchstens 30 min), -1 = noch nicht bekannt. Menge in der Einheit des Durchflusssensors, -1 = keine Messung. Höchstens 32 Shots je Tag; `drop` zählt die, die nicht mehr in die Liste passten.
-- `hist`: bis zu 7 Tage, ältester zuerst: `[Tag, Dryback der Nacht in %, mittlere EC des Tages]`, -1 = kein Wert.
-- `tr`: 0 = für diese Zone wird kein Tagesverlauf geführt (nur die ersten 16 Zonen).
-
-Shots des Tages, Höchstwerte, Pause und der 7-Tage-Verlauf überstehen einen Neustart (Datei `irrigcs.dat`). Der Tagesverlauf mit VWC-Werten und Shot-Liste liegt im RAM (rund 1,1 KB je Zone) und beginnt nach einem Neustart leer.
-
-In der App zeigt die Seite *Crop Steering* (Hauptseite) diese Werte je Tisch; wer möchte, macht sie zur Startseite. Die Einrichtung der Zonen bleibt unter **Erweitert → Crop Steering**.
-
-### Substrat-Feuchte aus der Permittivität (Sensortyp 70)
 
 Der VWC-Wert des SMT100 (Feuchte-Modus) ist ab Werk für Mineralböden kalibriert (Topp-Gleichung). In Torf, Kokos, Steinwolle und anderen Substraten zeigt er im feuchten Bereich viel zu wenig: Kokos mit ε = 35 hat etwa 61 % Wasser, der Werkswert zeigt 48 %. Für Crop Steering in Substraten daher den Sensortyp **„Substrat-Feuchte aus Permittivität“** verwenden und dessen Nummer als `sn` eintragen.
 
@@ -256,7 +144,7 @@ Die Werte sind typische Richtwerte. Genauer wird es mit **Benutzerdefiniert**: d
 
 Manche SMT100-Schnittstellen liefern die Permittivität als Registerwert (ε × 100, z. B. 624 statt 6,24); Werte ab 100 werden automatisch durch 100 geteilt. Der Rohwert `nativedata` des Substrat-Sensors ist ε × 100.
 
-#### Mischmodell, Kalibrierung und Grenzen
+### Mischmodell, Kalibrierung und Grenzen
 
 CRIM ist der Fall α = ½ des Potenzgesetzes ε^α = θ·ε_Wasser^α + (1 − φ)·ε_Feststoff^α + (φ − θ) (Kaatze/Hübner, *Electromagnetic Moisture Measurement*, 2016, Gl. 176/177), aufgelöst: θ = (ε^α − ε_trocken^α) / (ε_Wasser^α − 1). Kein festes Modell passt auf jedes Substrat. Deshalb ist α einstellbar, und der Sensor lässt sich mit Messpunkten kalibrieren:
 

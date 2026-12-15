@@ -107,6 +107,13 @@ necessita di un proprio indirizzo. Schema consigliato:
 3. Inserite il nuovo indirizzo in **ID Modbus (Modbus ID)** e premete **Imposta l'ID Modbus SMT100 (Set SMT100 Modbus ID)**. Confermate.
 4. Etichettate il cavo del sensore con l'indirizzo, collegate il sensore successivo e ripetete.
 
+!!! tip "Firmware 2.4.0(231) e successivi: cambiare l’indirizzo di un singolo sensore"
+    Un sensore il cui indirizzo attuale è noto può essere reindirizzato mentre gli altri sensori
+    restano collegati: con l’**Assistente sensori** dell’app (opzione *Il sensore ha un indirizzo noto*) oppure
+    `/sa?pw=...&nr=<sensor>&id=<new>&from=<current>`. Solo il broadcast per un sensore nello stato di fabbrica
+    o con indirizzo sconosciuto richiede ancora che sia l’unico sul bus. Per gli SMT100 nel
+    substrato l’assistente crea anche il sensore di umidità del substrato, vedi [Crop Steering](crop-steering-it.md).
+
 ### 5.2 Creare i sensori
 
 | Nome (esempio) | Tipo | ID Modbus | Intervallo |

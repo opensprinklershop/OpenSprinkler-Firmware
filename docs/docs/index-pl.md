@@ -3,7 +3,7 @@
 Ta strona zawiera dokumentację oprogramowania OpenSprinkler oraz rozszerzeń OpenSprinklerPro rozwijanych przez OpenSprinklerShop.
 
 !!! info "Wersja oprogramowania OpenSprinklerShop"
-    Oprogramowanie OpenSprinklerShop, w tym OpenSprinklerPro, korzysta z własnej numeracji wersji oprogramowania, niezależnej od oficjalnej linii oprogramowania (upstream) OpenSprinkler. Bieżąca wersja oprogramowania OpenSprinklerShop to **2.4.0(230)**.
+    Oprogramowanie OpenSprinklerShop, w tym OpenSprinklerPro, korzysta z własnej numeracji wersji oprogramowania, niezależnej od oficjalnej linii oprogramowania (upstream) OpenSprinkler. Bieżąca wersja oprogramowania OpenSprinklerShop to **2.4.0(231)**.
 
 !!! tip "Aktualizacje oprogramowania i Portal"
     Pobieranie oprogramowania, archiwa, dzienniki zmian (changelogs) oraz wskazówki dotyczące aktualizacji znajdują się na [Portalu aktualizacji OpenSprinklerShop](https://opensprinklershop.de/upgrade).
@@ -24,6 +24,7 @@ Ta strona zawiera dokumentację oprogramowania OpenSprinkler oraz rozszerzeń Op
 | Podłączenie nowego urządzenia | [Schemat okablowania sekcji](2.2.1/221_4_manual.md#zone-wiring-diagram), a następnie [Instalacja i połączenie](2.2.1/221_4_manual.md#installation) w celu pierwszej konfiguracji WiFi/Ethernet |
 | Tworzenie sekcji i programów nawadniania | [Atrybuty sekcji](2.2.1/221_4_manual.md#station-attributes), [Programy](2.2.1/221_4_manual.md#programs) |
 | Pogoda, czujniki i przepływomierze | [Pogoda i czujniki](2.2.1/221_4_manual.md#weather-and-sensors), [Czujniki FYTA](fyta-sensors.md) |
+| Podlewanie tylko w razie potrzeby, crop steering w podłożu | [Water balance (EN)](water-balance.md), [Crop steering (EN)](crop-steering.md), [Wykrywanie wycieków i zużycie wody (EN)](irrigation-extensions.md) |
 | Konfiguracja zdalnego dostępu i powiadomień | [Integracje](2.2.1/221_4_manual.md#integrations), [Powiadomienia OpenSprinklerPro](opensprinklerpro_pl.md#zdarzenia-powiadomien) |
 | OpenSprinklerPro, Zigbee, Matter, BLE, RainMaker, MCP | [Rozszerzenie OpenSprinklerPro](opensprinklerpro_pl.md) |
 | Analiza błędów | [Troubleshooting](troubleshooting-de.md), Menu boczne -> **System-Diagnose** |

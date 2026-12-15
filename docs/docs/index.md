@@ -3,7 +3,7 @@
 This site contains documentation for OpenSprinkler firmware and the OpenSprinklerPro extensions maintained by OpenSprinklerShop.
 
 !!! info "OpenSprinklerShop firmware version"
-    The OpenSprinklerShop firmware, including OpenSprinklerPro, uses its own firmware version numbering independent of the upstream OpenSprinkler firmware line. The current OpenSprinklerShop firmware version is **2.4.0(230)**.
+    The OpenSprinklerShop firmware, including OpenSprinklerPro, uses its own firmware version numbering independent of the upstream OpenSprinkler firmware line. The current OpenSprinklerShop firmware version is **2.4.0(231)**.
 
 !!! tip "Firmware Upgrades & Portal"
     Firmware downloads, archives, changelogs, and upgrade guidelines are hosted at the [OpenSprinklerShop Upgrade Portal](https://opensprinklershop.de/upgrade).
@@ -24,6 +24,7 @@ This site contains documentation for OpenSprinkler firmware and the OpenSprinkle
 | Connect a new device | [Zone Wiring Diagram](2.2.1/221_4_manual.md#zone-wiring-diagram), then [Installation and Hardware](2.2.1/221_4_manual.md#installation) for WiFi/Ethernet first setup |
 | Create zones and watering programs | [Station Cards](2.2.1/221_4_manual.md#station-cards), [Programs](2.2.1/221_4_manual.md#programs) |
 | Use weather, sensors and flow | [Weather Adjustment](2.2.1/221_4_manual.md#weather-adjustment), [Sensor Setup](2.2.1/221_4_manual.md#sensor-setup), [FYTA Sensors](fyta-sensors.md) |
+| Water only as needed, crop steering in substrate | [Water balance per zone](water-balance.md), [Crop steering](crop-steering.md), [Leak detection and water use](irrigation-extensions.md) |
 | Remote access and notifications | [Integration](2.2.1/221_4_manual.md#integration), [OpenSprinklerPro notifications](opensprinklerpro.md#notification-events) |
 | OpenSprinklerPro, Zigbee, Matter, BLE, RainMaker, MCP | [OpenSprinklerPro Extensions](opensprinklerpro.md), [MCP Server](mcp-server.md) |
 | Troubleshooting | [Troubleshooting](troubleshooting.md), side menu -> **System Diagnostics** |

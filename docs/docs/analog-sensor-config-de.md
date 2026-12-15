@@ -34,6 +34,7 @@ Diese Typen sind für kabelgebundene Sensoren am RS485-Bus oder generische Modbu
 | Truebner SMT100 RS485 Modbus, Feuchtemodus | Liest die Bodenfeuchte eines Truebner SMT100 über RS485/Modbus. Geeignet für Bewässerungsentscheidungen anhand des volumetrischen Wassergehalts. |
 | Truebner SMT100 RS485 Modbus, Temperaturmodus | Liest den Temperaturkanal des SMT100. Nutzen Sie ihn, wenn Bodentemperatur protokolliert oder in Monitorregeln verwendet werden soll. |
 | Truebner SMT100 RS485 Modbus, Permittivitätsmodus | Liest die dielektrische Permittivität des SMT100 für Diagnose oder erweiterte Bodenmodelle. |
+| Substratfeuchte (aus der Permittivität) | Rechnet die Permittivität eines SMT100 im Permittivitätsmodus in den Wassergehalt eines Substrats um (Torf, Kokos, Steinwolle, …), mit Kalibrierpunkten. Ab Firmware 2.4.0(231), Typ 70. Siehe [Crop Steering](crop-steering-de.md#substrate-sensor). |
 | Truebner TH100 RS485 Modbus, Feuchtemodus | Liest die relative Luftfeuchte eines Truebner TH100. Nützlich für Gewächshaus- oder Umgebungskontrolle. |
 | Truebner TH100 RS485 Modbus, Temperaturmodus | Liest die Temperatur des TH100 für Umgebung oder Einbauort. |
 | RS485/MODBUS RTU generischer Sensor | Liest einen konfigurierbaren Modbus-RTU-Wert aus Fremdgeräten. Adresse, Register, Datenformat und Skalierung müssen zum Gerätehandbuch passen. |

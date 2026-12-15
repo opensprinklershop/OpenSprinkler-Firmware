@@ -14,7 +14,9 @@ nav:
     - 'Zigbee Configuration': 'zigbee.md'
     - 'Analog Sensor Config': 'analog-sensor-config.md'
     - 'RS485 Sensor Kit (Assembly)': 'rs485-pro-kit.md'
-    - 'Water balance, leak detection, crop steering': 'irrigation-extensions.md'
+    - 'Water balance': 'water-balance.md'
+    - 'Crop steering': 'crop-steering.md'
+    - 'Leak detection, flow statistics, Matter': 'irrigation-extensions.md'
     - 'API and platform addendum': 'pro-api-endpoints.md'
   - 'MCP and AI':
     - 'MCP Server': 'mcp-server.md'

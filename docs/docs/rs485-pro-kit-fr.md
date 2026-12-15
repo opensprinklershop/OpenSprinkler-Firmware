@@ -107,6 +107,13 @@ a besoin de sa propre adresse. Plan recommandé :
 3. Saisissez la nouvelle adresse dans **ID Modbus (Modbus ID)** et appuyez sur **Définir l'ID Modbus SMT100 (Set SMT100 Modbus ID)**. Confirmez.
 4. Étiquetez le câble du capteur avec l'adresse, raccordez le capteur suivant et recommencez.
 
+!!! tip "Firmware 2.4.0(231) et ultérieur : changer l'adresse d'un seul capteur"
+    Un capteur dont l'adresse actuelle est connue peut recevoir une nouvelle adresse pendant que les autres capteurs
+    restent raccordés : avec l'**Assistant de capteur** de l'app (option *Le capteur a une adresse connue*) ou
+    `/sa?pw=...&nr=<sensor>&id=<new>&from=<current>`. Seule la diffusion (broadcast) pour un capteur à l'état d'usine
+    ou d'adresse inconnue exige encore qu'il soit seul sur le bus. Pour un SMT100 dans un
+    substrat, l'assistant crée aussi le capteur d'humidité du substrat, voir [Crop Steering](crop-steering-fr.md).
+
 ### 5.2 Créer les capteurs
 
 | Nom (exemple) | Type | ID Modbus | Intervalle |

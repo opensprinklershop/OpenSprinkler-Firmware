@@ -34,6 +34,7 @@ Use these types for wired sensors on an RS485 bus or a generic Modbus RTU device
 | Truebner SMT100 RS485 Modbus, moisture mode | Reads the soil moisture value from a Truebner SMT100 over RS485/Modbus. Use it for irrigation decisions based on volumetric water content. |
 | Truebner SMT100 RS485 Modbus, temperature mode | Reads the SMT100 temperature channel. Use it when soil temperature should be logged or used in monitor rules. |
 | Truebner SMT100 RS485 Modbus, permittivity mode | Reads the SMT100 dielectric permittivity channel for diagnostics or advanced soil models. |
+| Substrate moisture (from permittivity) | Converts the permittivity of an SMT100 in permittivity mode into the water content of a substrate (peat, coco coir, rock wool, …) with calibration points. Firmware 2.4.0(231) and later, type 70. See [Crop steering](crop-steering.md#substrate-sensor). |
 | Truebner TH100 RS485 Modbus, humidity mode | Reads relative humidity from a Truebner TH100. Useful for greenhouse or ambient humidity monitoring. |
 | Truebner TH100 RS485 Modbus, temperature mode | Reads the TH100 temperature value for ambient or installation-area temperature monitoring. |
 | RS485/MODBUS RTU generic sensor | Reads a configurable Modbus RTU value from third-party equipment. Set address, register, data format and scaling to match the device manual. |

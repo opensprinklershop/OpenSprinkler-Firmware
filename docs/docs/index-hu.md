@@ -3,7 +3,7 @@
 Ez az oldal az OpenSprinkler firmware-ével és az OpenSprinklerShop által karbantartott OpenSprinklerPro bővítményekkel kapcsolatos dokumentációt tartalmazza.
 
 !!! info "OpenSprinklerShop firmware verzió"
-    Az OpenSprinklerPro-t is magában foglaló OpenSprinklerShop firmware egy egyedi szoftververzió-számozást használ, amely független a hivatalos upstream OpenSprinkler szoftvercsaládtól. A jelenlegi OpenSprinklerShop firmware verzió: **2.4.0(230)**.
+    Az OpenSprinklerPro-t is magában foglaló OpenSprinklerShop firmware egy egyedi szoftververzió-számozást használ, amely független a hivatalos upstream OpenSprinkler szoftvercsaládtól. A jelenlegi OpenSprinklerShop firmware verzió: **2.4.0(231)**.
 
 !!! tip "Szoftverfrissítések és portál"
     A szoftverletöltések, archívumok, változásnapkák (changelog) és a frissítési útmutatók megtalálhatók az [OpenSprinklerShop frissítési portálon](https://opensprinklershop.de/upgrade).
@@ -24,6 +24,7 @@ Ez az oldal az OpenSprinkler firmware-ével és az OpenSprinklerShop által karb
 | Új eszköz csatlakoztatása | [Zónakábelek csatlakozási diagramja](2.2.1/221_4_manual.md#zone-wiring-diagram), majd [Szerelés és hardver](2.2.1/221_4_manual.md#installation) az első WiFi/Ethernet telepítéshez |
 | Zónák és öntözési programok létrehozása | [Zóna attribútumok](2.2.1/221_4_manual.md#station-attributes), [Programok](2.2.1/221_4_manual.md#programs) |
 | Időjárás, érzékelők és átfolyásmérők használata | [Időjárás és érzékelők](2.2.1/221_4_manual.md#weather-and-sensors), [FYTA érzékelők](fyta-sensors.md) |
+| Öntözés csak szükség esetén, crop steering szubsztrátban | [Water balance (EN)](water-balance.md), [Crop steering (EN)](crop-steering.md), [Szivárgásérzékelés és vízfogyasztás (EN)](irrigation-extensions.md) |
 | Távoli hozzáférés és értesítések beállítása | [Integrációk](2.2.1/221_4_manual.md#integrations), [OpenSprinklerPro értesítések](opensprinklerpro_hu.md#ertesitesi-esemenyek) |
 | OpenSprinklerPro, Zigbee, Matter, BLE, RainMaker, MCP | [OpenSprinklerPro kiterjesztés](opensprinklerpro_hu.md) |
 | Hibaelemzés | [Troubleshooting](troubleshooting-de.md), Oldalsó menü -> **System-Diagnose** |

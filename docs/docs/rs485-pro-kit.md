@@ -107,6 +107,13 @@ needs its own address. Recommended plan:
 3. Enter the new address in **Modbus ID** and press **Set SMT100 Modbus ID**. Confirm.
 4. Label the sensor cable with the address, connect the next sensor and repeat.
 
+!!! tip "Firmware 2.4.0(231) and later: change the address of a single sensor"
+    A sensor whose current address is known can be readdressed while the other sensors stay
+    connected: the **Sensor Assistant** of the app (option *Sensor has a known address*) or
+    `/sa?pw=...&nr=<sensor>&id=<new>&from=<current>`. Only the broadcast for a sensor in factory
+    state or with an unknown address still needs it to be alone on the bus. For SMT100 in
+    substrate the assistant also creates the substrate moisture sensor, see [Crop steering](crop-steering.md).
+
 ### 5.2 Create the sensors
 
 | Name (example) | Type | Modbus ID | Interval |

@@ -3,7 +3,7 @@
 Este site contém documentação para o firmware do OpenSprinkler e as extensões OpenSprinklerPro mantidas pelo OpenSprinklerShop.
 
 !!! info "Versão do firmware do OpenSprinklerShop"
-    O firmware do OpenSprinklerShop, incluindo o OpenSprinklerPro, usa sua própria numeração de versão de firmware independente da linha de firmware oficial do OpenSprinkler. A versão atual do firmware do OpenSprinklerShop é **2.4.0(230)**.
+    O firmware do OpenSprinklerShop, incluindo o OpenSprinklerPro, usa sua própria numeração de versão de firmware independente da linha de firmware oficial do OpenSprinkler. A versão atual do firmware do OpenSprinklerShop é **2.4.0(231)**.
 
 !!! tip "Atualizações de Firmware e Portal"
     Os downloads de firmware, arquivos, changelogs e diretrizes de atualização estão hospedados no [Portal de Atualização OpenSprinklerShop](https://opensprinklershop.de/upgrade).
@@ -24,6 +24,7 @@ Este site contém documentação para o firmware do OpenSprinkler e as extensõe
 | Conectar um novo dispositivo | [Diagrama de Fiação](2.2.1/221_4_manual_pt.md#zone-wiring-diagram), depois [Instalação e Hardware](2.2.1/221_4_manual_pt.md#installation) para primeira configuração WiFi/Ethernet |
 | Criar zonas e programas de irrigação | [Cartões de Estação](2.2.1/221_4_manual_pt.md#station-cards), [Programas](2.2.1/221_4_manual_pt.md#programs) |
 | Usar clima, sensores e fluxo | [Ajuste de Clima](2.2.1/221_4_manual_pt.md#weather-adjustment), [Configuração do Sensor](2.2.1/221_4_manual_pt.md#sensor-setup), [Sensores FYTA](fyta-sensors-pt.md) |
+| Irrigar só quando necessário, crop steering em substrato | [Balanço hídrico por zona](water-balance-pt.md), [Crop Steering](crop-steering-pt.md), [Detecção de vazamentos e consumo de água](irrigation-extensions-pt.md) |
 | Acesso remoto e notificações | [Integração](2.2.1/221_4_manual_pt.md#integration), [Notificações do OpenSprinklerPro](opensprinklerpro_pt.md#notification-events) |
 | OpenSprinklerPro, Zigbee, Matter, BLE, RainMaker, MCP | [Extensões OpenSprinklerPro](opensprinklerpro_pt.md), [Servidor MCP](mcp-server-pt.md) |
 | Solução de problemas | [Solução de problemas](troubleshooting-pt.md), menu lateral -> **Diagnósticos do Sistema** |
