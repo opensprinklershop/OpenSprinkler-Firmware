@@ -836,13 +836,11 @@ static unsigned long gw_last_bind_req_ms = 0;
 #define GW_ED_TIMEOUT ESP_ZB_ED_AGING_TIMEOUT_64MIN
 #endif
 // 802.15.4 transmit power of the coordinator in dBm.  The C5 PHY allows up to
-// 20 dBm (CONFIG_ESP_PHY_MAX_TX_POWER); ETSI EN 300 328 permits 20 dBm EIRP
-// at 2.4 GHz, so with a ~0-2 dBi PCB antenna 20 dBm conducted is the limit.
-// Only the coordinator -> device direction improves; the device's own TX
-// power (what we see as RSSI in the neighbor table) is unaffected.
+// 20 dBm (CONFIG_ESP_PHY_MAX_TX_POWER), but the CE radio report (VDE
+// 348067-TL7-1) covers 12 dBm only, see OS_ZB_TX_POWER_DBM in defines.h.
 // 0 = leave the stack default.
 #ifndef GW_ZB_TX_POWER_DBM
-#define GW_ZB_TX_POWER_DBM 20
+#define GW_ZB_TX_POWER_DBM OS_ZB_TX_POWER_DBM
 #endif
 extern "C" esp_err_t esp_zb_nwk_set_keepalive_mode(int mode);
 extern "C" esp_err_t esp_zb_nwk_set_ed_timeout(esp_zb_aging_timeout_t timeout);

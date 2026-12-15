@@ -845,6 +845,14 @@ static void client_zigbee_start_internal() {
     DEBUG_PRINTLN(F("[ZIGBEE-CLIENT] Zigbee End Device started, awaiting network steering / join..."));
     client_zigbee_initialized = true;
 
+    // The stack default is the PHY maximum (20 dBm); the CE radio report covers
+    // OS_ZB_TX_POWER_DBM (defines.h) only.
+    if (OS_ZB_TX_POWER_DBM != 0) {
+        esp_zb_lock_acquire(portMAX_DELAY);
+        esp_zb_set_tx_power((int8_t)OS_ZB_TX_POWER_DBM);
+        esp_zb_lock_release();
+    }
+
     // Register APS handler for Tuya DP protocol (cluster 0xEF00)
     esp_zb_aps_data_indication_handler_register(client_tuya_aps_indication_handler);
     DEBUG_PRINTLN(F("[ZIGBEE-CLIENT] Tuya APS indication handler registered"));

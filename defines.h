@@ -182,6 +182,13 @@ typedef unsigned long ulong;
 	#ifndef OS_WIFI_5G_CHANNEL_MASK
 		#define OS_WIFI_5G_CHANNEL_MASK 0x000FFFFEUL // bit 1 (ch 36) .. bit 19 (ch 140)
 	#endif
+	/** IEEE 802.15.4 (Zigbee) transmit power setting in dBm, coordinator and end
+	 *  device. The VDE radio report 348067-TL7-1 (EN 300 328, EIRP + spurious) was
+	 *  measured with 12 dBm (EIRP 7,0 dBm); a higher value is not covered by the
+	 *  declaration of conformity OSPRO-EU-001. */
+	#ifndef OS_ZB_TX_POWER_DBM
+		#define OS_ZB_TX_POWER_DBM 12
+	#endif
 #endif
 
 /** Station macro defines */
