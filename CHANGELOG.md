@@ -6,7 +6,7 @@ Versions: `<FW_VERSION>.<FW_MINOR>` — e.g. `2.4.0 (187)` means `OS_FW_VERSION=
 
 ---
 
-## [2.4.0(231)] — unveröffentlicht
+## [2.4.0(231)] — veröffentlicht 2026-12-15
 
 ### Added
 - **Wasserbilanz je Zone (FAO-56), `/wb` (ESP32, OSPi)**: Tägliche Bodenwasserbilanz der Wurzelzone je Zone (`irrigation_ext.cpp`, Rechenkern `irrigation_logic.cpp`): Defizit + ET0 × Kc − wirksamer Niederschlag − Beregnungsgabe, begrenzt auf 0..TAW. ET0 kommt von einem Sensor (z. B. Wetterdienst ETO, Typ 109), ersatzweise aus Tagesminimum/-maximum eines Temperatursensors nach Hargreaves-Samani (Breitengrad aus dem Standort) oder aus einem Standardwert; Niederschlag von einem Sensor (Tagesmaximum) oder per `/wb?et0=&rain=`. Die Beregnungsgabe ist Laufzeit × Niederschlagsrate oder, mit Fläche und Durchflusssensor, gemessene Menge / Fläche. Ein zugeordneter Bodenfeuchtesensor (VWC, z. B. SMT100) korrigiert das Defizit mit einstellbarem Gewicht. Programme mit Wetteranpassung lassen eine verwaltete Zone aus, solange das Defizit unter MAD × TAW liegt, sonst läuft sie Defizit / (Rate × Wirkungsgrad), höchstens `max` % der programmierten Zeit; die prozentuale Skalierung entfällt für diese Zonen. Stand in `irrigst.dat`, Tagesabschluss um Mitternacht Ortszeit. Die am Tag gesammelten bzw. eingespeisten Werte (ET0, Regen, Temperaturspanne) überstehen einen Neustart.
