@@ -257,6 +257,7 @@ static uint8_t station_log_written_on_handoff[MAX_NUM_STATIONS] = {0};
 uint32_t reboot_timer = 0;
 unsigned char curr_alert_sid = 0;
 uint32_t ping_ok = 0;
+static ulong last_netcheck_ms = 0;  // millis() of the last scheduled network check
 
 // Keep the first seconds after boot free of the TLS-heavy email/push sends. On
 // the RAM-constrained ESP32-C5 zigbee build those sends spike internal heap to
@@ -2211,7 +2212,14 @@ void do_loop()
                 LOOP_PROF_MARK(LPS_HTTP);
 
                 // check network connection
-                if (curr_time && (curr_time % CHECK_NETWORK_INTERVAL==0))  os.status.req_network = 1;
+                // Elapsed-time schedule instead of curr_time % interval: a loop pass that
+                // stalls across the matching second (slow HTTP, blocked SPI) skipped the
+                // check entirely, so a dead Ethernet link could go unnoticed for hours.
+                // millis() also ignores NTP jumps of curr_time.
+                if (curr_time && (ulong)(millis() - last_netcheck_ms) >= (ulong)CHECK_NETWORK_INTERVAL*1000UL) {
+                        last_netcheck_ms = millis();
+                        os.status.req_network = 1;
+                }
                 check_network();
                 LOOP_PROF_MARK(LPS_NETCHK);
 
@@ -3850,8 +3858,11 @@ static void check_network() {
 		
 #if defined(ARDUINO)
 		// ESP8266 / ESP32: Check WiFi or Ethernet connectivity		
-		if (useEth && (!eth.connected() || !eth.gatewayIP() || !(bool)eth.gatewayIP())) {
-			os.status.network_fails++;
+		// Also treat a missing own address as lost: after a failed DHCP renewal the
+		// gateway can still be set while the interface has 0.0.0.0, and the ping
+		// below then fails to start instead of failing, which never led to a reboot.
+		if (useEth && (!eth.connected() || !eth.gatewayIP() || !(bool)eth.gatewayIP() || !(uint32_t)eth.localIP())) {
+			if (os.status.network_fails < 7) os.status.network_fails++;
 			DEBUG_PRINTLN(F("[NET_CHECK] Ethernet connectivity lost"));
 			// No address although the W5500 still reports link-up: reset the chip
 			// before the reboot fallback (ESP8266: PHY/MAC over SPI, the module
@@ -3901,8 +3912,17 @@ static void check_network() {
 				break;
 		}
 		if(!ping_ok) {
-			os.status.network_fails++;
+			if (os.status.network_fails < 7) os.status.network_fails++;
 			DEBUG_PRINTF("[NET_CHECK] Ping failed to start (fails=%d), recreating pinger\n", os.status.network_fails);
+#if defined(ESP8266) || defined(ESP32)
+			// On wired Ethernet a ping that cannot even be sent three checks in a row
+			// means the interface is unusable: same safe reboot as the paths above.
+			// (Not on WiFi: hostname pings also fail to start on a broken DNS.)
+			if (useEth && os.status.network_fails >= 3) {
+				os.nvdata.reboot_cause = REBOOT_CAUSE_NETWORK_FAIL;
+				os.status.safe_reboot = 1;
+			}
+#endif
 			// Pinger may be stuck (e.g. pbuf_alloc failure left m_requestsToSend>0).
 			// Destroy and recreate on next check to clear internal state.
 			delete pinger;
