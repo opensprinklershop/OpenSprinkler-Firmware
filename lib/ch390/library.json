@@ -1,0 +1,12 @@
+{
+  "name": "ch390",
+  "version": "0.4.1-os1",
+  "description": "Espressif CH390 Ethernet driver 0.4.1 with OpenSprinkler health/recovery patches (see PATCHES.md)",
+  "license": "Apache-2.0",
+  "frameworks": "espidf, arduino",
+  "platforms": "espressif32",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

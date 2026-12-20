@@ -44,6 +44,7 @@ static void emit_monthly_water_backup_json(T &bfill) {
 
 #include "opensprinkler_server.h"
 #include "eth_w5500.h"
+#include "eth_ch390.h"
 #include "weather.h"
 #include "mqtt.h"
 #include "main.h"
@@ -3494,6 +3495,27 @@ static unsigned long freeHeap() {
 }
 #endif
 
+#if defined(ESP8266) || defined(ESP32)
+/** /db: CH390 driver counters (same field names as upstream 2.2.1(7)), without
+ *  surrounding commas. Emits only "ch_diag_valid":0 if the driver has no data. */
+static void emit_ch390_diag() {
+	CH390Diagnostics d = {};
+	const bool valid = eth_ch390_diagnostics(d);
+	bfill.emit_p(PSTR("\"ch_diag_valid\":$D"), valid ? 1 : 0);
+	if (!valid) return;
+	bfill.emit_p(PSTR(",\"ch_bad_ready\":$L,\"ch_bad_header\":$L,\"ch_rx_errors\":$L,"
+		"\"ch_rx_resets\":$L,\"ch_tx_timeouts\":$L,\"ch_health_failures\":$L,"
+		"\"ch_recoveries\":$L,\"ch_recovery_failures\":$L,\"ch_fault\":$D,"
+		"\"ch_fault_ms\":$L,\"ch_pending\":$D"),
+		(unsigned long)d.bad_ready, (unsigned long)d.bad_header, (unsigned long)d.rx_errors,
+		(unsigned long)d.rx_resets, (unsigned long)d.tx_timeouts, (unsigned long)d.health_failures,
+		(unsigned long)d.recoveries, (unsigned long)d.recovery_failures, (int)d.last_fault,
+		(unsigned long)d.last_fault_ms, d.pending ? 1 : 0);
+	bfill.emit_p(PSTR(",\"ch_rx_deferred\":$L,\"ch_empty_ready\":$L,\"ch_rx_incomplete\":$L"),
+		(unsigned long)d.rx_deferred, (unsigned long)d.empty_ready, (unsigned long)d.rx_incomplete);
+}
+#endif
+
 void server_json_debug(OTF_PARAMS_DEF) {
 	// Build, heap and network details are only for the owner (finding 9).
 	if(!process_password(OTF_PARAMS)) return;
@@ -3535,7 +3557,9 @@ void server_json_debug(OTF_PARAMS_DEF) {
 	LittleFS.info(fs_info);
 	bfill.emit_p(PSTR(",\"flash\":$D,\"used\":$D,\"devip\":\"$S\","), fs_info.totalBytes, fs_info.usedBytes, (useEth?eth.localIP():WiFi.localIP()).toString().c_str());
 	if(useEth) {
-		bfill.emit_p(PSTR("\"isW5500\":$D,\"spi_clock\":$L,\"arp_size\":$D"), eth.isW5500, ETHER_SPI_CLOCK, ARP_TABLE_SIZE);
+		bfill.emit_p(PSTR("\"isW5500\":$D,\"isCH390\":$D,\"spi_clock\":$L,\"arp_size\":$D"), eth.isW5500, eth.isCH390,
+			(unsigned long)(eth.isCH390 ? CH390_SPI_CLOCK_HZ : ETHER_SPI_CLOCK), ARP_TABLE_SIZE);
+		if (eth.isCH390) { bfill.emit_p(PSTR(",")); emit_ch390_diag(); }
 #if defined(MMU_IRAM_HEAP)
 		{
 			// Free bytes in the secondary IRAM heap (MQTT/debug buffers live there).
@@ -3551,6 +3575,8 @@ void server_json_debug(OTF_PARAMS_DEF) {
 	#elif defined(ESP32)
 	bfill.emit_p(PSTR(",\"flash\":$D,\"used\":$D,"), (int)fs_total_bytes(), (int)fs_used_bytes());
 	if(useEth) {
+		bfill.emit_p(PSTR("\"isW5500\":$D,\"isCH390\":$D,"), eth.isW5500, eth.isCH390);
+		if (eth.isCH390) { emit_ch390_diag(); bfill.emit_p(PSTR(",")); }
 		#if defined(OS_ENABLE_BLE)
 		bfill.emit_p(PSTR("\"ETH\":$D,\"ble_ok\":$D,\"ble_scan\":$D,\"ble_found\":$D,\"ble_sens\":$D,\"ble_rx\":$D,\"coex\":\"$S\",\"sensor_count\":$D,\"sensor_file_sz\":$L}"),
 			1, sensor_ble_is_active()?1:0, sensor_ble_is_scanning()?1:0, sensor_ble_discovered_count(), sensor_ble_managed_count(), sensor_ble_onresult_total(), "disabled",
