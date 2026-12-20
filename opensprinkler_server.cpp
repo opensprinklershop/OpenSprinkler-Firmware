@@ -88,6 +88,7 @@ static void emit_monthly_water_backup_json(T &bfill) {
 #include "ui_local.h"
 #include "irrigation_ext.h"
 #include "loop_prof.h"
+#include "access_keys.h"
 
 #if defined(ESP32) && defined(USE_OTF)
 #include "cert.h"  // for /ca.der cert download endpoint
@@ -786,14 +787,27 @@ void en18031_login_ok(uint32_t ip) {
 	if(sl) sl->fails = 0;
 }
 
-/** Check and verify password */
+#if defined(OS_ACCESS_KEYS)
+static bool ak_req_has_param(void *ctx, const char *name) {
+	const OTF::Request *r = (const OTF::Request *)ctx;
+	return r->getQueryParameter(name) != NULL;
+}
+#endif
+
+/** Check and verify password.
+ *  The device password is always checked first and grants everything (owner).
+ *  With OS_ACCESS_KEYS an access key (pw=md5hex(key)) is accepted as well, but
+ *  only for the endpoints its role allows (ak_required_role); g_auth_role holds
+ *  the role of the current request. */
 boolean process_password(OTF_PARAMS_DEF, boolean fwv_on_fail=false)
 {
+	g_auth_role = AK_ROLE_NONE;
 #if defined(DEMO)
+	g_auth_role = AK_ROLE_OWNER;
 	return true;
 #endif
-	// MCP capture mode: auth already verified by the MCP handler
-	if (g_mcp_capture_active) return true;
+	// MCP capture mode: auth already verified by the MCP handler (device password only)
+	if (g_mcp_capture_active) { g_auth_role = AK_ROLE_OWNER; return true; }
 	// Locked out after repeated failures (all platforms, per client address)
 	const uint32_t client_ip = req.getRemoteIP();
 	if (en18031_login_locked(client_ip)) {
@@ -801,7 +815,7 @@ boolean process_password(OTF_PARAMS_DEF, boolean fwv_on_fail=false)
 		return false;
 	}
 #if !EN18031_COMPLIANCE
-	if (os.iopts[IOPT_IGNORE_PASSWORD])  return true;
+	if (os.iopts[IOPT_IGNORE_PASSWORD]) { g_auth_role = AK_ROLE_OWNER; return true; }
 #endif
 	// EN 18031-1 builds: IOPT_IGNORE_PASSWORD is not honoured
 
@@ -814,8 +828,24 @@ boolean process_password(OTF_PARAMS_DEF, boolean fwv_on_fail=false)
 	bool pw_valid = (pw != NULL && os.password_verify(pw));
 	if(pw_valid) {
 		en18031_login_ok(client_ip);
+		g_auth_role = AK_ROLE_OWNER;
 		return true;
 	}
+#if defined(OS_ACCESS_KEYS)
+	if(pw != NULL) {
+		uint8_t role = ak_verify(pw);
+		if(role) {
+			en18031_login_ok(client_ip); // a valid key is a successful login, even if this endpoint is denied
+			uint8_t need = ak_required_role(req.getPath(), ak_req_has_param, (void *)&req);
+			if(role >= need) {
+				g_auth_role = role;
+				return true;
+			}
+			otf_send_result(OTF_PARAMS, HTML_NOT_PERMITTED, "role");
+			return false;
+		}
+	}
+#endif
 	if(pw != NULL) en18031_login_fail(client_ip); // missing pw (UI probing fwv) is not an attempt
 
 	/* if fwv_on_fail is true, output fwv if password check has failed */
@@ -1582,6 +1612,10 @@ void server_json_options_main() {
 	// EN 18031-1: 1 while the factory default password ('opendoor') is still active (UI should ask for a new one)
 	bfill.emit_p(PSTR("\"pwdef\":$D,"), os.password_is_default() ? 1 : 0);
 	#endif
+#if defined(OS_ACCESS_KEYS)
+	// role of the current login: 0 = device password (owner), 1 read, 2 control, 3 control+firmware
+	bfill.emit_p(PSTR("\"akr\":$D,"), (g_auth_role == AK_ROLE_NONE) ? 0 : (int)g_auth_role);
+#endif
 
 	// print master array
 	unsigned char masid, optidx;
@@ -1794,6 +1828,76 @@ void server_ui_local(OTF_PARAMS_DEF) {
 }
 #endif // UI_LOCAL_SUPPORTED
 
+#if defined(OS_ACCESS_KEYS)
+// ---- Access keys (docs/as_api_docs/access_keys.md) -------------------------
+// All three endpoints are owner only (device password); process_password()
+// rejects key logins for them via ak_required_role().
+
+/** /ka: list access keys (never the key or its hash) */
+void server_access_keys_list(OTF_PARAMS_DEF) {
+	if(!api_begin(OTF_PARAMS)) return;
+	bfill.emit_p(PSTR("{\"keys\":["));
+	uint8_t n = ak_count();
+	for (uint8_t i = 0; i < n; i++) {
+		const AkRecord *k = ak_get(i);
+		if (!k) break;
+		bfill.emit_p(PSTR("$S{\"id\":$D,\"label\":\""), i ? "," : "", (int)k->id);
+		bfill_emit_json_escaped(k->label);
+		bfill.emit_p(PSTR("\",\"role\":$D,\"created\":$L,\"used\":$L}"),
+			(int)k->role, (unsigned long)k->created, (unsigned long)k->used);
+	}
+	bfill.emit_p(PSTR("],\"max\":$D}"), AK_MAX_KEYS);
+	handle_return(HTML_OK);
+}
+
+/** /kc?label=<urlenc>&role=1|2|3: create an access key. The key is returned
+ *  exactly once and is not stored on the device. */
+void server_access_keys_create(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+	char label[AK_LABEL_LEN * 3 + 1];
+	label[0] = 0;
+	if (findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("label"), true)) {
+		urlDecode(tmp_buffer);
+		strncpy(label, tmp_buffer, sizeof(label) - 1);
+		label[sizeof(label) - 1] = 0;
+	}
+	if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("role"), true)) {
+		otf_send_result(OTF_PARAMS, HTML_DATA_MISSING, "role");
+		return;
+	}
+	int role = atoi(tmp_buffer);
+	if (role < AK_ROLE_READ || role > AK_ROLE_FIRMWARE) {
+		otf_send_result(OTF_PARAMS, HTML_DATA_OUTOFBOUND, "role");
+		return;
+	}
+	char key[AK_KEY_STR_LEN + 1];
+	int id = ak_create(label, (uint8_t)role, key);
+	if (id == -1) { otf_send_result(OTF_PARAMS, HTML_DATA_OUTOFBOUND, "max"); return; }
+	if (id == -3) { otf_send_result(OTF_PARAMS, HTML_DATA_FORMATERROR, "file"); return; }
+	if (id < 0)   { otf_send_result(OTF_PARAMS, HTML_NOT_ENOUGH_SPACE, "write"); return; }
+	rewind_ether_buffer();
+	print_header(OTF_PARAMS);
+	bfill.emit_p(PSTR("{\"result\":1,\"id\":$D,\"key\":\"$S\"}"), id, key);
+	memset(key, 0, sizeof(key));
+	handle_return(HTML_OK);
+}
+
+/** /kd?id=<n>: delete an access key */
+void server_access_keys_delete(OTF_PARAMS_DEF) {
+	if(!process_password(OTF_PARAMS)) return;
+	if (!findKeyVal(FKV_SOURCE, tmp_buffer, TMP_BUFFER_SIZE, PSTR("id"), true)) {
+		otf_send_result(OTF_PARAMS, HTML_DATA_MISSING, "id");
+		return;
+	}
+	int id = atoi(tmp_buffer);
+	if (id <= 0 || id > 255 || !ak_delete((uint8_t)id)) {
+		otf_send_result(OTF_PARAMS, HTML_DATA_OUTOFBOUND, "id");
+		return;
+	}
+	otf_send_result(OTF_PARAMS, HTML_SUCCESS);
+}
+#endif // OS_ACCESS_KEYS
+
 void server_json_controller_main(OTF_PARAMS_DEF) {
 	unsigned char bid, sid;
 	time_os_t curr_time = os.now_tz();
@@ -1838,6 +1942,10 @@ void server_json_controller_main(OTF_PARAMS_DEF) {
 	char otc_buf[MAX_SOPTS_SIZE + 1];
 	os.sopt_load(SOPT_OTC_OPTS, otc_buf, MAX_SOPTS_SIZE);
 	normalize_json_object_fragment(otc_buf, sizeof(otc_buf));
+#if defined(OS_ACCESS_KEYS)
+	// The OTC token is the device's cloud identity: key logins do not see it.
+	if (g_auth_role >= AK_ROLE_READ && g_auth_role <= AK_ROLE_FIRMWARE) mask_json_string_field(otc_buf, sizeof(otc_buf), "token");
+#endif
 	bfill.emit_p(PSTR("\"otc\":{$S},\"otcs\":$D,"), otc_buf, otf->getCloudStatus());
 
 	unsigned char mac[6] = {0};
@@ -8629,6 +8737,11 @@ const char _url_keys[] PROGMEM =
 	"cg"  // crop steering: configuration and state
 	"fs"  // flow statistics per station and period
 #endif
+#if defined(OS_ACCESS_KEYS)
+	"ka"  // access keys: list
+	"kc"  // access keys: create
+	"kd"  // access keys: delete
+#endif
 	;
 
 // Server function handlers
@@ -8742,6 +8855,11 @@ const URLHandler urls[] PROGMEM = {
 	server_irrig_leak,  // lk
 	server_irrig_crop,  // cg
 	server_flow_stats,  // fs
+#endif
+#if defined(OS_ACCESS_KEYS)
+	server_access_keys_list,   // ka
+	server_access_keys_create, // kc
+	server_access_keys_delete, // kd
 #endif
 };
 
@@ -8942,6 +9060,10 @@ void on_firmware_upload_fin() {
 
 	bool upd_locked = en18031_login_locked();
 	bool upd_pw_ok = !upd_locked && submitted_pw.length() > 0 && os.password_verify(submitted_pw.c_str());
+#if defined(OS_ACCESS_KEYS)
+	// an access key with role "control + firmware" may update the firmware too
+	if(!upd_pw_ok && !upd_locked && submitted_pw.length() > 0 && ak_verify(submitted_pw.c_str()) >= AK_ROLE_FIRMWARE) upd_pw_ok = true;
+#endif
 	if(upd_pw_ok) en18031_login_ok(); else if(!upd_locked && submitted_pw.length() > 0) en18031_login_fail();
 #if !EN18031_COMPLIANCE
 	if (!upd_locked && os.iopts[IOPT_IGNORE_PASSWORD]) upd_pw_ok = true; // password check disabled by the user
@@ -9221,6 +9343,9 @@ void on_ui_upload_fin() {
 	uf_set_password(NULL);
 	bool locked = en18031_login_locked();
 	bool pw_ok = !locked && submitted_pw.length() > 0 && os.password_verify(submitted_pw.c_str());
+#if defined(OS_ACCESS_KEYS)
+	if (!pw_ok && !locked && submitted_pw.length() > 0 && ak_verify(submitted_pw.c_str()) >= AK_ROLE_FIRMWARE) pw_ok = true;
+#endif
 	if (pw_ok) en18031_login_ok(); else if (!locked && submitted_pw.length() > 0) en18031_login_fail();
 #if !EN18031_COMPLIANCE
 	if (!locked && os.iopts[IOPT_IGNORE_PASSWORD]) pw_ok = true;

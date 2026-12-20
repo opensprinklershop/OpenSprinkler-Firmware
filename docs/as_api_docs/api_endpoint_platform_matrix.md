@@ -168,6 +168,16 @@ open/exists/read, root directory size, `usedBytes()`); it blocks the loop for 1-
 
 `OS_ENABLE_IRRIGATION_EXT` is defined in `defines.h` for ESP32 and OSPi builds; `-D DISABLE_IRRIGATION_EXT` removes the endpoints and `irrigation_ext.cpp` from a build. The decision logic lives in `irrigation_logic.cpp` and is covered by `tests/test_irrigation_logic.cpp` (`make test`).
 
+### Access-key endpoints (ESP32 family, `OS_ACCESS_KEYS`)
+
+Owner only (device password). Details: `access_keys.md`.
+
+| # | URL key | Handler function | Platform guard | Description |
+|---|---------|-----------------|----------------|-------------|
+| 62 | `ka` | `server_access_keys_list` | `OS_ACCESS_KEYS` (ESP32) | List access keys: `id`, `label`, `role`, `created`, `used`, `max` |
+| 63 | `kc` | `server_access_keys_create` | `OS_ACCESS_KEYS` (ESP32) | Create a key: `label`, `role=1\|2\|3`; returns the key once |
+| 64 | `kd` | `server_access_keys_delete` | `OS_ACCESS_KEYS` (ESP32) | Delete a key: `id` |
+
 ---
 
 ## Non-URL-key routes (registered separately, not in `_url_keys[]`)
