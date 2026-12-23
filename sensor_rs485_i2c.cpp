@@ -427,6 +427,9 @@ int RS485I2CSensor::read(unsigned long time) {
         active_i2c_RS485 = 0;
         active_i2c_RS485_mode = 0;
         last_read = time;
+        // No valid answer after all retries: drop data_ok so that fail_tolerance
+        // and the monitor failsafe see the outage instead of a frozen value.
+        flags.data_ok = false;
         if (!i2c_pending) {
           set_rs485_power(false); // 3. deaktivieren nur wenn fertig
           rs485_power_is_on = false;
