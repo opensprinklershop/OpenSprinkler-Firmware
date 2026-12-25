@@ -74,6 +74,9 @@ bool file_exists(const char *fname);
 
 ulong file_size(const char *fn);
 
+/* Drops the PSRAM copies of the configuration files (utils.cpp). Needed after a
+ * format or a direct LittleFS write; the helpers below keep them current. */
+void file_cache_invalidate();
 ulong file_read_block (const char *fname, void *dst, ulong pos, ulong len);
 void file_write_block(const char *fname, const void *src, ulong pos, ulong len);
 void file_append_block(const char *fname, const void *src, ulong len);

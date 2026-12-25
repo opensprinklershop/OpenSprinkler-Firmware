@@ -12,6 +12,7 @@ Alle Funktionen sind **aus, bis sie eingerichtet werden**. Ein Update behält Pr
 ## Bedienung in der App
 
 - **Hauptfunktionen** (Seitenmenü → **Erweitert** → *Hauptfunktionen*): Hier werden *Zonen und Programme*, *Crop Steering*, *Wasserbilanz* und *Sensoren* ausgewählt. Die Auswahl schaltet Wasserbilanz bzw. Crop Steering im Controller ein oder aus und legt fest, was die Startseite zeigt; Wasserbilanz und Crop Steering werden von der Startseite aus geöffnet.
+- **Ohne Zusammenfassung starten** (Seite *Hauptfunktionen*, sichtbar bei gewählten *Zonen und Programme* und *Sensoren und Monitoring*): Die App öffnet direkt die Stationsseite mit Zonen, Programmen, Sensoren und Monitoren statt der Zusammenfassung. Solange keine Auswahl gespeichert ist, also auch nach einem Upgrade von einer Firmware ohne Hauptfunktionen, sind beide Funktionen und diese Option eingeschaltet. Bei zusätzlich aktivem Crop Steering oder aktiver Wasserbilanz bleibt die Zusammenfassung über das Seitenmenü erreichbar.
 - **Leckage-Erkennung**: Seitenmenü → **Erweitert** → *Leckage-Erkennung*.
 - **Wasserverbrauch je Kreis**: Menü unten rechts auf der Startseite.
 - **Crop Steering einrichten**: von der Crop-Steering-Seite aus (*Tische und Phasen einrichten*); nur bei Firmware ohne Crop-Steering-Seite steht der Eintrag im Seitenmenü.
