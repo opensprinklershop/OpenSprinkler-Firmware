@@ -530,6 +530,7 @@ Feature darf nichts davon zurückdrehen.
 
 Umgesetzt (Build 231, noch nicht committet):
 - AP0: `ensureLogSpace()` / `logSpaceFloor()` in `sensors.cpp`, 6 MB Floor auf großen FS.
+- Webspace: die `.htaccess` des Shops sperrt `*.tar` und `*.tar.*` (403); die Ausnahme für `ui.tar`, `ui.tar.sig` und `ui.tar.json` steht seit 25.12.2026 in `upgrade/.htaccess` auf IONOS. Nach jedem Release per `curl` auf 200 prüfen.
 - AP1: `tools/mkuipack.py` (build/verify/list, ustar + gzip je Datei, Modul-Bundle, Minify via terser/cleancss, ECDSA-Signatur über openssl), `fw.sh`: `build_ui_package`, Manifest-Felder `ui_*`, Archivkopie `ui.tar`/`.sig`/`.json`, Katalogeintrag `ui_url`. Testpaket aus 2.4.0.230: 2,36 MB, 184 Dateien.
 - AP2: `ui_local.cpp/.h` (Auslieferung `/ui/*` über `onMissingPage`, dynamische `versions.json`, Versionsauswahl, Migration der Quelle), `server_home()` lokal/extern/Fallback, `/jo` `uiv`/`uia`/`uist`, Optionen `IOPT_UI_SOURCE`/`IOPT_UI_FALLBACK` (`uisr`/`uifb`), `/su` neu mit eingebettetem `/js/hasher.js` (`html/hasher.js`, `compress_htmls.mjs` kann jetzt .js).
 - AP3: Streaming-Tar-Installer mit SHA-256 + ECDSA (mbedtls / OpenSSL), Download-Task (`PSRAM_TASK_CREATE`, 12 KB) bzw. pthread auf OSPi (libcurl), `/ul`, `/uf` (ESP32, Port 8080), Installation am Ende der OTA-Phase 2, Auto-Check mit Backoff, GC auf zwei Versionen.
