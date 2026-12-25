@@ -91,6 +91,10 @@ int TruebnerRS485Sensor::read(unsigned long /*time*/) {
                    // senstype);
       repeat_read = 1;
       i2c_rs485_allocated[device] = nr;
+    } else {
+      // Adapter does not acknowledge: report the failed read (see timeout below)
+      repeat_read = 0;
+      flags.data_ok = false;
     }
     return HTTP_RQT_NOT_RECEIVED;
     // delay(500);
@@ -123,6 +127,9 @@ int TruebnerRS485Sensor::read(unsigned long /*time*/) {
   if (repeat_read > 4) {  // timeout
     repeat_read = 0;
     i2c_rs485_allocated[device] = 0;
+    // Drop data_ok so that fail_tolerance and the monitor failsafe see the
+    // outage instead of a frozen value.
+    flags.data_ok = false;
     DEBUG_PRINTLN(F("read_sensor_rs485: timeout"));
   }
   DEBUG_PRINTLN(F("read_sensor_rs485: exit"));

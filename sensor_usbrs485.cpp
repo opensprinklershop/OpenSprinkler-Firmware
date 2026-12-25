@@ -68,6 +68,9 @@ int UsbRs485Sensor::read(unsigned long time) {
     this->flags.data_ok = true;
     return HTTP_RQT_SUCCESS;
   }
+  // Drop data_ok so that fail_tolerance and the monitor failsafe see the
+  // outage instead of a frozen value.
+  this->flags.data_ok = false;
   // DEBUG_PRINTLN(F("UsbRs485Sensor::read exit"));
   return HTTP_RQT_NOT_RECEIVED;
 }
