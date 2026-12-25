@@ -2114,8 +2114,8 @@ void server_home(OTF_PARAMS_DEF)
 	print_header(OTF_PARAMS,false,strlen(ether_buffer));
 	bfill.emit_p(PSTR("<!DOCTYPE html><html><head>$F</head><body><script>"), htmlMobileHeader);
 	// send server variables and javascript packets
-	bfill.emit_p(PSTR("var ver=$D,ipas=$D;"),
-							 OS_FW_VERSION, os.iopts[IOPT_IGNORE_PASSWORD]);
+	bfill.emit_p(PSTR("var ver=$D,fwm=$D,ipas=$D;"),
+							 OS_FW_VERSION, OS_FW_MINOR, os.iopts[IOPT_IGNORE_PASSWORD]);
 
 #if defined(UI_LOCAL_SUPPORTED)
 	// On-device UI (ui_local.cpp). The external UI is faster, so it stays the

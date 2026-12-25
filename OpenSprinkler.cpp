@@ -1826,6 +1826,7 @@ DEBUG_PRINTLN(F("OpenSprinkler begin6c"));
 			// Try formatting once, then stall if we still can't mount.
 			DEBUG_PRINTLN(F("LittleFS.begin() failed; formatting..."));
 			LittleFS.format();
+			file_cache_invalidate();
 			if(!LittleFS.begin()) {
 				// !!! flash init failed, stall as we cannot proceed
 				lcd.setCursor(0, 0);
@@ -1849,6 +1850,7 @@ DEBUG_PRINTLN(F("OpenSprinkler begin6c"));
 			DEBUG_PRINTF(F("Formatting external LittleFS...\n"));
 			LittleFS.end();
 			LittleFS.format();
+			file_cache_invalidate();
 			if(!LittleFS.begin(true, "/littlefs", 10, "littlefs_ext") && !LittleFS.begin(true)) {
 				lcd.setCursor(0, 0);
 				lcd_print_pgm(PSTR("Error Code: 0x2D"));
@@ -3781,6 +3783,7 @@ void OpenSprinkler::pre_factory_reset() {
 	lcd_print_line_clear_pgm(PSTR("Wiping flash.."), 0);
 	lcd_print_line_clear_pgm(PSTR("Please Wait..."), 1);
 	LittleFS.format();
+	file_cache_invalidate();
 
 	// After format the filesystem is empty.  Explicitly write DISABLED
 	// so the IEEE 802.15.4 mode is deterministic even without a reboot.

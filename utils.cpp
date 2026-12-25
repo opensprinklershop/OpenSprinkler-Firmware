@@ -439,7 +439,106 @@ void fs_used_adjust(long delta) {
 void fs_used_invalidate() { s_fs_used_ok = false; }
 #endif
 
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM)
+/* Read cache for the small configuration files. LittleFS on the external flash
+ * needs ~45 ms per file_read_block() (open + seek + first read), and /jc, /jn, /jp
+ * issue one read per option, station and program: 0.3-0.5 s per request, plus
+ * ~35 ms for every password check. Each file is loaded into PSRAM on first use;
+ * the helpers below write through. Code that changes these files without the
+ * helpers must call file_cache_invalidate(). */
+#define FILE_CACHE_MAX_SIZE (64UL * 1024UL)
+
+struct FileCacheEntry {
+	const char *fn;
+	uint8_t *data;
+	ulong size;
+};
+
+static FileCacheEntry s_file_cache[] = {
+	{ SOPTS_FILENAME, NULL, 0 },
+	{ STATIONS_FILENAME, NULL, 0 },
+	{ STATIONS2_FILENAME, NULL, 0 },
+	{ STATIONS3_FILENAME, NULL, 0 },
+	{ PROG_FILENAME, NULL, 0 },
+};
+
+/** Entry of a cacheable file, locked for the lifetime of the object. */
+class FileCacheLock {
+public:
+	explicit FileCacheLock(const char *fn) : entry(NULL) {
+		for (FileCacheEntry &e : s_file_cache) {
+			if (strcmp(fn, e.fn) == 0) { entry = &e; break; }
+		}
+		if (entry) xSemaphoreTake(mutex(), portMAX_DELAY);
+	}
+	~FileCacheLock() { if (entry) xSemaphoreGive(mutex()); }
+	FileCacheLock(const FileCacheLock&) = delete;
+	FileCacheLock& operator=(const FileCacheLock&) = delete;
+
+	static SemaphoreHandle_t mutex() {
+		static SemaphoreHandle_t m = xSemaphoreCreateMutex();
+		return m;
+	}
+
+	static void drop(FileCacheEntry &e) {
+		if (e.data) heap_caps_free(e.data);
+		e.data = NULL;
+		e.size = 0;
+	}
+	void drop() { if (entry) drop(*entry); }
+
+	/** Loads the file if needed. False: not cacheable, missing, empty or no memory. */
+	bool load() {
+		if (!entry) return false;
+		if (entry->data) return true;
+		File f = LittleFS.open(entry->fn, "r");
+		if (!f) return false;
+		ulong size = (ulong)f.size();
+		if (size > 0 && size <= FILE_CACHE_MAX_SIZE) {
+			uint8_t *buf = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			if (buf && (ulong)f.read(buf, size) == size) {
+				entry->data = buf;
+				entry->size = size;
+			} else if (buf) {
+				heap_caps_free(buf);
+			}
+		}
+		f.close();
+		return entry->data != NULL;
+	}
+
+	/** Mirrors a write that reached the file; anything unusual drops the copy. */
+	void written(const void *src, ulong pos, ulong len, bool ok) {
+		if (!entry || !entry->data) return;
+		if (ok && pos <= entry->size && len <= entry->size - pos) memcpy(entry->data + pos, src, len);
+		else drop();
+	}
+
+	const uint8_t *data() const { return entry->data; }
+	ulong size() const { return entry->size; }
+
+private:
+	FileCacheEntry *entry;
+};
+
+void file_cache_invalidate() {
+	xSemaphoreTake(FileCacheLock::mutex(), portMAX_DELAY);
+	for (FileCacheEntry &e : s_file_cache) FileCacheLock::drop(e);
+	xSemaphoreGive(FileCacheLock::mutex());
+}
+#define FILE_CACHE_LOCK(fn)                      FileCacheLock fcache(fn)
+#define FILE_CACHE_DROP()                        fcache.drop()
+#define FILE_CACHE_WRITTEN(src, pos, len, ok)    fcache.written(src, pos, len, ok)
+#else
+void file_cache_invalidate() {}
+#define FILE_CACHE_LOCK(fn)
+#define FILE_CACHE_DROP()
+#define FILE_CACHE_WRITTEN(src, pos, len, ok)    (void)(ok)
+#endif
+
 void remove_file(const char *fn) {
+	FILE_CACHE_LOCK(fn);
+	FILE_CACHE_DROP();
 #if defined(ESP8266) || defined(ESP32)
 	if(!LittleFS.exists(fn)) return;
 #if defined(ESP32) || defined(ESP8266)
@@ -498,7 +597,7 @@ ulong file_size(const char *fn) {
 	ulong size = 0;
 #if defined(ESP8266) || defined(ESP32)
 	// do not use File.readBytes or readBytesUntil because it's very slow  
-	if (!LittleFS.exists(fn)) return 0;
+	// No exists() first: it costs as much as the open() itself
 	File f = LittleFS.open(fn, "r");
 	if(f) {
 		size = f.size();
@@ -529,7 +628,9 @@ ulong file_size(const char *fn) {
 
 bool rename_file(const char *fn_old, const char *fn_new) {
 #if defined(ESP8266) || defined(ESP32)
-	return LittleFS.rename(fn_old, fn_new);
+	bool ok = LittleFS.rename(fn_old, fn_new);
+	file_cache_invalidate();
+	return ok;
 #elif defined(ARDUINO)
 	SdFile file(fn_old, O_READ);
 	return file.rename(fn_new);
@@ -542,8 +643,18 @@ bool rename_file(const char *fn_old, const char *fn_new) {
 ulong file_read_block(const char *fn, void *dst, ulong pos, ulong len) {
 	ulong result = 0;
 #if defined(ESP8266) || defined(ESP32)
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM)
+	FileCacheLock fcache(fn);
+	if (fcache.load()) {
+		if (pos >= fcache.size()) return 0;
+		result = fcache.size() - pos;
+		if (result > len) result = len;
+		memcpy(dst, fcache.data() + pos, result);
+		return result;
+	}
+#endif
 	// do not use File.read_byte or read_byteUntil because it's very slow
-	if (!LittleFS.exists(fn)) return 0;
+	// No exists() first: it costs as much as the open() itself
 	File f = LittleFS.open(fn, "r");
 	if(f) {
 		// A seek beyond the end of the file fails and leaves the position at 0;
@@ -580,6 +691,7 @@ ulong file_read_block(const char *fn, void *dst, ulong pos, ulong len) {
 
 void file_write_block(const char *fn, const void *src, ulong pos, ulong len) {
 #if defined(ESP8266) || defined(ESP32)
+	FILE_CACHE_LOCK(fn);
 	File f = LittleFS.open(fn, "r+");
 	if(!f) f = LittleFS.open(fn, "w");
 	if(f) {
@@ -601,14 +713,16 @@ void file_write_block(const char *fn, const void *src, ulong pos, ulong len) {
 				gap -= chunk;
 			}
 		}
-		if (!f.seek(pos, SeekSet)) {
+		bool ok = f.seek(pos, SeekSet);
+		if (!ok) {
 			DEBUG_PRINTF("[FILE] seek failed %s pos=%lu len=%lu\n", fn, (unsigned long)pos, (unsigned long)len);
 		}
-		f.write((unsigned char*)src, len);
+		if ((ulong)f.write((unsigned char*)src, len) != len) ok = false;
 #if defined(ESP32) || defined(ESP8266)
 		if ((ulong)f.size() > old_size) fs_used_adjust((long)((ulong)f.size() - old_size));
 #endif
 		f.close();
+		FILE_CACHE_WRITTEN(src, pos, len, ok);
 	}
 
 #elif defined(ARDUINO)
@@ -639,6 +753,8 @@ void file_write_block(const char *fn, const void *src, ulong pos, ulong len) {
 
 void file_append_block(const char *fn, const void *src, ulong len) {
 #if defined(ESP8266) || defined(ESP32)
+	FILE_CACHE_LOCK(fn);
+	FILE_CACHE_DROP();
 	File f = LittleFS.open(fn, "r+");
 	if(!f) f = LittleFS.open(fn, "w");
 	if(f) {
@@ -683,6 +799,8 @@ void file_copy_block(const char *fn, ulong from, ulong to, ulong len, void *tmp)
 	// todo future: if tmp buffer is not provided, do unsigned char-to-unsigned char copy
 	if(tmp==NULL) { return; }
 #if defined(ESP8266) || defined(ESP32)
+	FILE_CACHE_LOCK(fn);
+	FILE_CACHE_DROP();
 	File f = LittleFS.open(fn, "r+");
 	if(!f) return;
 	f.seek(from, SeekSet);
@@ -720,6 +838,16 @@ void file_copy_block(const char *fn, ulong from, ulong to, ulong len, void *tmp)
 // compare a block of content
 unsigned char file_cmp_block(const char *fn, const char *buf, ulong pos) {
 #if defined(ESP8266) || defined(ESP32)
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM)
+	FileCacheLock fcache(fn);
+	if (fcache.load()) {
+		// Past the end of the file reads as 0xFF, same as File::read() == -1
+		#define FCACHE_AT(p) ((p) < fcache.size() ? (char)fcache.data()[p] : (char)0xFF)
+		while (*buf && FCACHE_AT(pos) == *buf) { buf++; pos++; }
+		return (*buf == FCACHE_AT(pos)) ? 0 : 1;
+		#undef FCACHE_AT
+	}
+#endif
 	File f = LittleFS.open(fn, "r");
 	if(f) {
 		f.seek(pos, SeekSet);
