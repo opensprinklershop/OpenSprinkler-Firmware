@@ -6,11 +6,12 @@ Versions: `<FW_VERSION>.<FW_MINOR>` — e.g. `2.4.0 (187)` means `OS_FW_VERSION=
 
 ---
 
-## [2.4.0(232)] — unveröffentlicht
+## [2.4.0(232)] — veröffentlicht 2026-12-25
 
 ### Added
 - **Zugangsschlüssel je Person, `/ka` `/kc` `/kd` (ESP32, abschaltbar mit `-D OS_ACCESS_KEYS_DISABLE`)**: Zusätzlich zum Gerätepasswort bis zu 8 Schlüssel (`osk-…`) mit Bezeichnung und Rolle (1 Lesen, 2 Steuern, 3 Steuern + Firmware), einzeln löschbar, z. B. für Händler, Gärtner oder Familie. Schlüssel werden wie ein Passwort eingegeben (`pw=md5(key)`), das Gerät speichert nur einen gesalzenen Hash. Verwalten darf nur das Gerätepasswort; `/jo` meldet die Rolle der Anmeldung als `akr`. `/fs` sowie die Abfrage von `/wb` `/lk` `/cg` brauchen Lesen, Änderungen daran Steuern. Details: `docs/as_api_docs/access_keys.md`.
 - **Ethernet-Modul mit CH390 (WCH CH390H/D)**: Die Firmware erkennt das zum W5500 pinkompatible CH390-Modul beim Start an seiner Chip-ID (nur lesend, vor der W5500-Erkennung) und nutzt es ohne Einstellung; W5500 und ENC28J60 laufen unverändert. OS 3.x (ESP8266): eigener Rohtreiber unter `LwipIntfDev` (`eth_ch390.cpp`, Polling, 10 MHz), das Netif wird nur bei erkanntem Chip angelegt und kostet sonst kein RAM. OS 4 Pro (ESP32-C5): Espressif-`esp_eth`-Treiber in `lib/ch390` am geteilten `SPI2_HOST`, eingebunden über `CH390Interface`. Beide Treiber heilen sich selbst (Empfangspfad-Reset, MAC-Neuinitialisierung mit Mindestabstand, kein Controller-Neustart); `/db` meldet `isCH390` und die Zähler `ch_*`. Übernommen aus der Upstream-Firmware 2.2.1(7). Anzeige beim Start: `[ch390]`. Details: `docs/as_api_docs/ethernet_ch390.md`.
+- **Hauptfunktionen: „Ohne Zusammenfassung starten“ (mitgelieferte Oberfläche)**: Mit „Zonen und Programme“ und „Sensoren und Monitoring“ öffnet die Oberfläche direkt die Stationsseite statt der Zusammenfassung. Nach dem Upgrade ist das voreingestellt, wenn keine Auswahl oder genau diese beiden Funktionen gespeichert sind; mit Crop Steering oder Wasserbilanz bleibt die Zusammenfassung. Umschalten im Seitenmenü unter „Hauptfunktionen“.
 
 ### Changed
 - **Schnellere API-Antworten auf dem ESP32-C5 (Lesecache für Konfigurationsdateien)**: `sopts.dat`, `stns.dat`, `stns2.dat`, `stns3.dat` und `prog.dat` liegen nach dem ersten Zugriff im PSRAM (`utils.cpp`); bisher kostete jeder einzelne Lesezugriff auf den externen Flash rund 45 ms, je Option, Station, Programm und Passwortprüfung. Schreibzugriffe gehen weiter sofort in die Datei und aktualisieren die Kopie. Gemessen am Testgerät: `/ja` 1,7–2,7 s → 0,12 s, `/jp` 0,77 s → 0,012 s, `/jn` 0,42 s → 0,011 s, `/jc` 0,56–0,79 s → 0,06–0,34 s. Alle Plattformen mit LittleFS: das überflüssige `exists()` vor jedem Öffnen entfällt.
@@ -20,6 +21,7 @@ Versions: `<FW_VERSION>.<FW_MINOR>` — e.g. `2.4.0 (187)` means `OS_FW_VERSION=
 ### Fixed
 - **Netzwerkprüfung konnte ausfallen**: Die Prüfung alle 601 s wurde über `curr_time % 601 == 0` ausgelöst und fiel aus, wenn ein Schleifendurchlauf genau diese Sekunde übersprang (langsame HTTP-Anfragen, blockiertes SPI). Ein toter Ethernet-Link (IP 0.0.0.0) blieb dann unbemerkt, Treiber-Neustart und Netzwerk-Reboot griffen erst spät oder nie. Jetzt zeitbasiert über `millis()` (`last_netcheck_ms`), unabhängig von NTP-Sprüngen.
 - **Kein Netzwerk-Reboot bei Ethernet ohne Adresse (0.0.0.0)**: Nach verlorenem DHCP-Lease konnte das Gateway noch gesetzt sein, während die Schnittstelle 0.0.0.0 hatte. Die Prüfung lief dann in den Ping-Pfad, der Ping ließ sich nicht starten, und dieser Pfad zählte nur hoch, ohne je `safe_reboot` zu setzen (Gerät blieb im Feldtest über 60 min offline). Jetzt gilt eine fehlende eigene Adresse auf Ethernet als Verbindungsverlust (W5500-Recovery, Reboot nach 3 Prüfungen), und auf Ethernet führen auch 3 nicht startbare Pings zum Reboot. `network_fails` (3-Bit-Feld) läuft nicht mehr über.
+- **Oberfläche auf dem Gerät ließ sich nicht installieren („Signature download failed (403)“)**: Der Webserver sperrte `ui.tar` und die Signatur. Serverseitig behoben, wirkt auch für 2.4.0(231).
 
 ## [2.4.0(231)] — veröffentlicht 2026-12-15
 
